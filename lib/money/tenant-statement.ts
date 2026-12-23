@@ -150,7 +150,8 @@ export type TenantStatement = {
 
 /** Display-only policy mirroring today's settings: flat baht/day after the start date. */
 export const defaultDisplayLateFeePolicy = (row: StatementInvoiceRow): LateFeePolicy => {
-  const perDay = Math.max(0, toNumber(row.late_fee_per_day));
+  // The one late-fee rule: the invoice's own rate from its own start date, else no fee.
+  const perDay = row.late_fee_start_date ? Math.max(0, toNumber(row.late_fee_per_day)) : 0;
   let grace = 0;
   if (row.due_date && row.late_fee_start_date) {
     const diff = Math.round(

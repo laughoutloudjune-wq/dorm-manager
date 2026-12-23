@@ -3,7 +3,6 @@ import {
   bangkokToday,
   buildDefaultLateFeePolicy,
   buildLateFeeRows,
-  firstLateFeeDay,
   isSlipAwaitingReview,
   positiveRefunds,
   positiveUnapplied,
@@ -22,29 +21,23 @@ describe("action queue helpers", () => {
     expect(isSlipAwaitingReview({ status: "pending", slip_url: "x" })).toBe(false);
   });
 
-  it("firstLateFeeDay prefers invoice start date, else next start day after due", () => {
-    expect(firstLateFeeDay("2026-09-05", "2026-09-08", 6)).toBe("2026-09-08");
-    expect(firstLateFeeDay("2026-09-05", null, 6)).toBe("2026-09-06");
-    expect(firstLateFeeDay("2026-09-10", null, 6)).toBe("2026-10-06");
-  });
-
-  it("policy fee starts on the start day", () => {
-    const p = buildDefaultLateFeePolicy({ late_fee_start_day: 6, late_fee_per_day: 50 }, { due_date: "2026-09-05" });
-    expect(p.graceDays).toBe(0);
+  it("the fee comes from the invoice's own start date and rate, or there is none", () => {
+    const p = buildDefaultLateFeePolicy({ due_date: "2026-09-05", late_fee_start_date: "2026-09-08", late_fee_per_day: 50 });
+    expect(p.graceDays).toBe(2);
     expect(p.rate).toEqual({ kind: "flat", baht: 50 });
+    expect(buildDefaultLateFeePolicy({ due_date: "2026-09-05", late_fee_per_day: 50 }).rate).toEqual({ kind: "flat", baht: 0 });
   });
 
   it("estimates overdue invoices against locked amount and skips others", () => {
-    const settings = { late_fee_start_day: 6, late_fee_per_day: 50 };
+    const terms = { late_fee_start_date: "2026-09-06", late_fee_per_day: 50 };
     const rows = buildLateFeeRows(
       [
-        { id: "a", status: "overdue", due_date: "2026-09-05", total_amount: 5000, paid_amount: 0, locked_late_fee_amount: null },
+        { id: "a", status: "overdue", due_date: "2026-09-05", total_amount: 5000, paid_amount: 0, locked_late_fee_amount: null, ...terms },
         { id: "b", status: "overdue", due_date: "2026-09-05", total_amount: 5000, paid_amount: 5000 },
         { id: "c", status: "pending", due_date: "2026-10-10", total_amount: 5000, paid_amount: 0 },
         { id: "d", status: "paid", due_date: "2026-08-05", total_amount: 5000, paid_amount: 0 },
-        { id: "e", status: "partial", due_date: "2026-09-05", total_amount: 5000, paid_amount: 1000, locked_late_fee_amount: 100 },
+        { id: "e", status: "partial", due_date: "2026-09-05", total_amount: 5000, paid_amount: 1000, locked_late_fee_amount: 100, ...terms },
       ],
-      settings,
       "2026-10-03"
     );
     expect(rows.map((r) => r.invoiceId)).toEqual(["a", "e"]);
@@ -69,11 +62,9 @@ describe("action queue helpers", () => {
 });
 
 describe("late-fee base uses own outstanding", () => {
-  const settings = { late_fee_start_day: 6, late_fee_per_day: 50 };
   const row = (inv: object) =>
     buildLateFeeRows(
       [{ id: "m", status: "overdue", due_date: "2026-09-05", total_amount: 7594, paid_amount: 0, ...inv }],
-      settings,
       "2026-10-03"
     );
 

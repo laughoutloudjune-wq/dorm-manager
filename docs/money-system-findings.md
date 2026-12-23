@@ -249,3 +249,19 @@ Found by clicking through the real screens with the app connected to the dummy d
 | 210 | NOTE for the owner: the base schema (`final-schema.sql`) leaves row-level security OFF on 21 app tables (the Supabase advisor flags it on every database built from the repo). The app uses the service-role key so the app works, but anyone holding the public anon key could read or change those tables if production is built the same way. This is finding 139; run blocks 2–4 of `docs/PRODUCTION-PRECHECKS.sql` on production and fix before go-live. |
 
 | 170 | FIXED (2026-10-10): the billing view of the income report (monthly cards, table, CSV, yearly view) now shows own billed = `total_amount - carry_forward_amount` (a carried debt is billed once, on the invoice it came from), plus the move-out credit added back on a final invoice (stored as a `move_out_credit` discount line since finding 167), and splits paid into **cash received** and **credit applied (not cash)** (non-cash allocation sources `credit`/`abandon_room`, plus the credit on the final invoice). Pure helpers and 17 tests in `lib/money/billing-report.ts`. Limits: not seen in a browser (a summary card was added; layout unchecked); final invoices created before finding 167 have no `move_out_credit` line and still show net of credit; the cash-basis report was not touched. Billing totals shown for past months will change (lower), and paid is now two figures. |
+
+## Late fees: one rule (2026-12-23, branch claude/project-thread-3rpezz, not released)
+
+Production check, read only. The billed amount could stay short because the old true-up compared the
+recalculated fee with the source's frozen figure, not with the line actually billed. The edit screen
+could also add an invoice's own frozen fee back onto itself. Both fixed; see CLAUDE.md "Late fees".
+
+Billed below the rule, left unchanged until the owner decides (billed / due under the rule):
+- 103/2 October 2026: 1,500 / 2,900 (line on the November bill, still open).
+- 110/2 October 2026: 1,500 / 2,500 (line on the November bill, still open).
+- 110/2 September 2026: 1,500 / 5,600 (billed on the paid October bill; needs a new line).
+- 110/2 June 2026: 1,500 / 2,600. 109/1 March 2026: 1,400 / 3,100. 201/2 February 2026: 1,400 / 2,100.
+  All on paid bills; recommendation is to leave them.
+
+119/2 October 2026 is billed 1,500 and still unpaid; the rest is added when it is paid.
+

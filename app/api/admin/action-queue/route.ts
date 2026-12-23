@@ -28,17 +28,13 @@ export async function GET(req: Request) {
   try {
     const today = bangkokToday();
 
-    const [{ data: settingsRow, error: settingsError }, { data: invoiceData, error: invoiceError }] = await Promise.all([
-      supabase.from("settings").select("late_fee_start_day,late_fee_per_day").eq("id", 1).maybeSingle(),
-      supabase
-        .from("invoices")
-        .select(
-          "id,tenant_id,status,due_date,total_amount,paid_amount,carry_forward_amount,slip_url,slip_uploaded_at,late_fee_start_date,late_fee_per_day,locked_late_fee_amount,tenants(full_name),rooms(room_number)"
-        )
-        .in("status", ["verifying", "pending", "partial", "overdue"])
-        .limit(5000),
-    ]);
-    if (settingsError) throw new Error(settingsError.message);
+    const { data: invoiceData, error: invoiceError } = await supabase
+      .from("invoices")
+      .select(
+        "id,tenant_id,status,due_date,total_amount,paid_amount,carry_forward_amount,slip_url,slip_uploaded_at,late_fee_start_date,late_fee_per_day,waived_late_fee_amount,locked_late_fee_amount,tenants(full_name),rooms(room_number)"
+      )
+      .in("status", ["verifying", "pending", "partial", "overdue"])
+      .limit(5000);
     if (invoiceError) throw new Error(invoiceError.message);
 
     const invoices: QueueInvoice[] = (invoiceData ?? []).map((i: any) => ({
@@ -58,7 +54,7 @@ export async function GET(req: Request) {
       }))
       .sort((a, b) => String(a.uploadedAt ?? "").localeCompare(String(b.uploadedAt ?? "")));
 
-    const lateFees = buildLateFeeRows(invoices, (settingsRow as any) ?? {}, today);
+    const lateFees = buildLateFeeRows(invoices, today);
 
     // Optional tables: tolerate a missing view/table, show "not enabled" instead.
     const loadOptional = async <T,>(table: string, columns: string): Promise<{ available: boolean; rows: T[] }> => {

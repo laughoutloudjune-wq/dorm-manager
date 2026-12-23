@@ -404,6 +404,12 @@ export function waiverPreview(row: InvoiceMoneyRow & { total_amount?: number | n
 
 export const OPEN_TARGET_STATUSES = ["draft", "pending", "partial", "overdue"] as const;
 
+/**
+ * Creating a late-fee policy would switch the whole system to a second set of rules (approval mode, with
+ * its own rates). The owner asked for one rule (lib/money/late-fee-rule.ts), so creating one is off.
+ */
+export const LATE_FEE_POLICIES_ENABLED: boolean = false;
+
 export type FlowInvoice = InvoiceMoneyRow & {
   id: string;
   tenant_id: string | null;

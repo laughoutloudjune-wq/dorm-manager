@@ -15,6 +15,7 @@ import { createClient } from "@/lib/supabase-client";
 import { usePermissions } from "@/lib/use-permissions";
 import {
   describeRate,
+  LATE_FEE_POLICIES_ENABLED,
   type ChargeSummary,
   type EstimateRow,
   type LateFeePolicyRow,
@@ -161,7 +162,7 @@ export default function LateFeesPage() {
   }, [waiveTarget, waiveAmount, call]);
 
   const canApprove = can("late_fee.approve");
-  const canPolicy = can("late_fee.policy");
+  const canPolicy = LATE_FEE_POLICIES_ENABLED && can("late_fee.policy");
   const toApprove = (data?.estimates ?? []).filter((r) => r.estimate && r.estimate.amount > 0);
   const posted = (data?.estimates ?? []).flatMap((r) => r.charges.map((c) => ({ row: r, charge: c })));
 
@@ -190,7 +191,7 @@ export default function LateFeesPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        description="ค่าปรับที่ยังเป็นยอดประมาณการจะไม่ถูกเรียกเก็บจนกว่าผู้ดูแลจะอนุมัติ เมื่ออนุมัติจะลงเป็นรายการแยกในบิลถัดไป"
+        description="ค่าปรับคิดตามกฎเดียว: อัตราต่อวันของบิล นับตั้งแต่วันเริ่มคิดค่าปรับจนถึงวันที่ชำระครบ และเรียกเก็บเป็นรายการแยกในบิลถัดไป"
         actions={
           <>
             {canPolicy ? (
@@ -221,9 +222,9 @@ export default function LateFeesPage() {
               ยังไม่ได้สร้างตารางค่าปรับในฐานข้อมูล ระบบยังคิดค่าปรับแบบเดิมทั้งหมด
             </Notice>
           ) : data.mode === "legacy" ? (
-            <Notice tone="warning" icon={<ShieldCheck className="h-5 w-5" />} title="ยังใช้ระบบค่าปรับแบบเดิม">
-              ยังไม่มีนโยบายค่าปรับ ระบบจึงยังลงค่าปรับในบิลถัดไปอัตโนมัติแบบเดิม เมื่อสร้างนโยบายแรก
-              ค่าปรับใหม่ทั้งหมดจะรอการอนุมัติที่หน้านี้ (ยกเว้นนโยบายที่เปิด “ลงอัตโนมัติ”)
+            <Notice tone="info" icon={<ShieldCheck className="h-5 w-5" />} title="ค่าปรับลงในบิลถัดไปอัตโนมัติ">
+              ถ้าออกบิลถัดไปก่อนที่ผู้เช่าจะชำระ บิลนั้นจะคิดถึงวันออกบิล ส่วนที่เหลือจะเพิ่มให้เมื่อทราบวันที่ชำระจริง
+              อัตราและวันครบกำหนดแก้ได้ในหน้าตั้งค่า
             </Notice>
           ) : (
             <Notice tone="info" icon={<ShieldCheck className="h-5 w-5" />} title="ค่าปรับต้องได้รับอนุมัติ">
@@ -375,38 +376,40 @@ export default function LateFeesPage() {
             )}
           </SectionCard>
 
-          <SectionCard title="นโยบายค่าปรับ" description="แต่ละเวอร์ชันแก้ไขไม่ได้ การเปลี่ยนนโยบายคือการสร้างเวอร์ชันใหม่ และไม่ย้อนไปคิดกับบิลเก่าโดยอัตโนมัติ" bodyClassName="p-0">
-            {data.policies.length === 0 ? (
-              <EmptyState title="ยังไม่มีนโยบาย" description="ระบบยังใช้การคิดค่าปรับแบบเดิม" className="py-10" />
-            ) : (
-              <Table>
-                <THead>
-                  <TR>
-                    <TH>เวอร์ชัน</TH>
-                    <TH>เริ่มใช้กับบิลที่ครบกำหนดตั้งแต่</TH>
-                    <TH>อัตรา</TH>
-                    <TH className="text-right">ผ่อนผัน (วัน)</TH>
-                    <TH className="text-right">เพดาน</TH>
-                    <TH>ลงอัตโนมัติ</TH>
-                    <TH>หมายเหตุ</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {data.policies.map((p) => (
-                    <TR key={p.version}>
-                      <TD>v{p.version}</TD>
-                      <TD className="whitespace-nowrap">{p.effective_from}</TD>
-                      <TD className="whitespace-nowrap">{describeRate(p)}</TD>
-                      <TD className="text-right tabular-nums">{p.grace_days}</TD>
-                      <TD className="text-right tabular-nums">{p.cap === null ? "-" : baht(p.cap)}</TD>
-                      <TD>{p.auto_post ? <Badge variant="warning" size="sm">เปิด</Badge> : <Badge variant="neutral" size="sm">ปิด (ต้องอนุมัติ)</Badge>}</TD>
-                      <TD className="text-xs text-slate-500">{p.note ?? ""}</TD>
+          {LATE_FEE_POLICIES_ENABLED || data.policies.length > 0 ? (
+            <SectionCard title="นโยบายค่าปรับ" description="แต่ละเวอร์ชันแก้ไขไม่ได้ การเปลี่ยนนโยบายคือการสร้างเวอร์ชันใหม่ และไม่ย้อนไปคิดกับบิลเก่าโดยอัตโนมัติ" bodyClassName="p-0">
+              {data.policies.length === 0 ? (
+                <EmptyState title="ยังไม่มีนโยบาย" description="ระบบยังใช้การคิดค่าปรับแบบเดิม" className="py-10" />
+              ) : (
+                <Table>
+                  <THead>
+                    <TR>
+                      <TH>เวอร์ชัน</TH>
+                      <TH>เริ่มใช้กับบิลที่ครบกำหนดตั้งแต่</TH>
+                      <TH>อัตรา</TH>
+                      <TH className="text-right">ผ่อนผัน (วัน)</TH>
+                      <TH className="text-right">เพดาน</TH>
+                      <TH>ลงอัตโนมัติ</TH>
+                      <TH>หมายเหตุ</TH>
                     </TR>
-                  ))}
-                </TBody>
-              </Table>
-            )}
-          </SectionCard>
+                  </THead>
+                  <TBody>
+                    {data.policies.map((p) => (
+                      <TR key={p.version}>
+                        <TD>v{p.version}</TD>
+                        <TD className="whitespace-nowrap">{p.effective_from}</TD>
+                        <TD className="whitespace-nowrap">{describeRate(p)}</TD>
+                        <TD className="text-right tabular-nums">{p.grace_days}</TD>
+                        <TD className="text-right tabular-nums">{p.cap === null ? "-" : baht(p.cap)}</TD>
+                        <TD>{p.auto_post ? <Badge variant="warning" size="sm">เปิด</Badge> : <Badge variant="neutral" size="sm">ปิด (ต้องอนุมัติ)</Badge>}</TD>
+                        <TD className="text-xs text-slate-500">{p.note ?? ""}</TD>
+                      </TR>
+                    ))}
+                  </TBody>
+                </Table>
+              )}
+            </SectionCard>
+          ) : null}
         </>
       )}
 

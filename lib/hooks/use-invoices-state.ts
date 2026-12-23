@@ -65,7 +65,6 @@ import {
   calculateProratedRentByBillingDay,
   calculateWaterBillWithMinimum,
   buildTransferWaterBreakdown,
-  calculateLateFeePreview,
   resolveElectricityUsage,
   resolveWaterUsage,
   resolveElectricityUsageForDisplay,
@@ -1561,13 +1560,9 @@ export function useInvoicesState() {
     if (formState.status === "draft") {
       return 0;
     }
-    if (
-      formState.locked_late_fee_amount !== null &&
-      formState.locked_late_fee_amount !== undefined
-    ) {
-      return Math.max(0, toNumber(formState.locked_late_fee_amount));
-    }
-    
+
+    // Only what is stored on this bill. The frozen figure (locked_late_fee_amount)
+    // is charged on a LATER bill; adding it here would charge it twice.
     // Static calculation based on the database state
     const dbTotalLateFee = toNumber(activeInvoice?.late_fee_amount);
     const dbCarryForwardLateFees = activeInvoice ? feeItemsTotal(toLateFeeItems(toLateFeeRows(activeInvoice.additional_fees_breakdown ?? []))) : 0;
@@ -1917,8 +1912,12 @@ export function useInvoicesState() {
       // this modal holds in memory to match.
       const lateFeeResync = (carryForwardResult?.lateFeeResync ?? {}) as Record<
         string,
-        { amount: number; days: number; dailyRate: number; asOf: string | null; startDate: string }
+        { billId: string; amount: number; days: number; dailyRate: number; asOf: string; detail: string; added: boolean }[]
       >;
+      const resyncHere = (sourceId: string | null | undefined) =>
+        sourceId
+          ? (lateFeeResync[String(sourceId)] ?? []).find((fix) => fix.billId === String(activeInvoice.id))
+          : undefined;
 
       const filteredCandidates = candidates.filter((c: any) =>
         sourceInvoiceIds.includes(String(c.id)),
@@ -2003,14 +2002,13 @@ export function useInvoicesState() {
             !candidateIds.has(item.source_invoice_id) ||
             approvedLateFeeSources.has(item.source_invoice_id),
         )
-        .map((item) => {
-          const fix = item.source_invoice_id ? lateFeeResync[String(item.source_invoice_id)] : undefined;
-          if (!fix || approvedLateFeeSources.has(String(item.source_invoice_id))) return item;
-          return {
+        .flatMap((item) => {
+          const fix = resyncHere(item.source_invoice_id);
+          if (!fix || approvedLateFeeSources.has(String(item.source_invoice_id))) return [item];
+          if (fix.amount <= 0) return [];
+          return [{
             ...item,
-            detail: fix.startDate
-              ? buildLateFeeLineDetail(fix.startDate, fix.days, fix.dailyRate, fix.asOf ?? valuationDate)
-              : item.detail,
+            detail: fix.detail,
             unit: fix.days,
             price_per_unit: fix.dailyRate,
             total_amount: fix.amount,
@@ -2018,12 +2016,31 @@ export function useInvoicesState() {
             daily_rate: fix.dailyRate,
             snapshot_as_of: fix.asOf,
             original_amount: fix.amount,
-          };
+          }];
         });
-      setEditableLateFeeItems([...nextLateFeeItems, ...preservedLateFeeItems]);
+      // A difference the server put on this bill as a new line: keep it, or saving would drop it.
+      const addedLateFeeItems: LateFeeLineItem[] = Object.keys(lateFeeResync).flatMap((sourceId) => {
+        const fix = resyncHere(sourceId);
+        if (!fix?.added) return [];
+        return [{
+          detail: fix.detail,
+          unit: fix.days,
+          price_per_unit: fix.dailyRate,
+          total_amount: fix.amount,
+          source_invoice_id: sourceId,
+          days_overdue: fix.days,
+          daily_rate: fix.dailyRate,
+          snapshot_as_of: fix.asOf,
+          original_amount: fix.amount,
+          waived_amount: 0,
+        }];
+      });
+      const recalculatedLateItems = [...nextLateFeeItems, ...preservedLateFeeItems, ...addedLateFeeItems];
+      setEditableLateFeeItems(recalculatedLateItems);
 
       setForm((prev) => {
-        const nextLateFee = calculateCurrentFormLateFee(prev);
+        const nativeLateFee = calculateCurrentFormLateFee(prev);
+        const lateFeeLines = feeItemsTotal(recalculatedLateItems);
         const nextAdditional = feeItemsTotal(editableFeeItems);
         const nextDiscount = feeItemsTotal(editableDiscountItems);
         const nextCarry = feeItemsTotal(nextCarryItems);
@@ -2032,17 +2049,15 @@ export function useInvoicesState() {
           water: toNumber(prev.water_bill),
           electricity: toNumber(prev.electricity_bill),
           commonFee: toNumber(prev.common_fee),
-          // `nextLateFee` here is already own penalty + carried lines, so it
-          // is passed whole and the line component left at zero.
-          nativeLateFee: nextLateFee,
-          lateFeeItems: 0,
+          nativeLateFee,
+          lateFeeItems: lateFeeLines,
           fees: nextAdditional,
           carryForward: nextCarry,
           discount: nextDiscount,
         });
         return {
           ...prev,
-          late_fee_amount: nextLateFee,
+          late_fee_amount: nativeLateFee + lateFeeLines,
           total_amount: total,
         };
       });
@@ -2153,17 +2168,15 @@ export function useInvoicesState() {
       const nextAdditional = feeItemsTotal(normalized);
       const nextDiscount = feeItemsTotal(editableDiscountItems);
       setForm((formPrev) => {
-        const nextLateFee = calculateCurrentFormLateFee(formPrev);
+        const nativeLateFee = calculateCurrentFormLateFee(formPrev);
+        const lateFeeLines = feeItemsTotal(editableLateFeeItems);
         const total = computeInvoiceTotal({
           rent: toNumber(formPrev.rent_amount),
           water: toNumber(formPrev.water_bill),
           electricity: toNumber(formPrev.electricity_bill),
           commonFee: toNumber(formPrev.common_fee),
-          // `nextLateFee` is already own penalty + carried lines, so it's
-          // passed whole and the line component left at zero — same
-          // convention as the neighbouring recalculate flow above.
-          nativeLateFee: nextLateFee,
-          lateFeeItems: 0,
+          nativeLateFee,
+          lateFeeItems: lateFeeLines,
           fees: nextAdditional,
           carryForward: feeItemsTotal(editableCarryForwardItems),
           discount: nextDiscount,
@@ -2172,7 +2185,7 @@ export function useInvoicesState() {
           ...formPrev,
           additional_fees_total: nextAdditional,
           discount_amount: nextDiscount,
-          late_fee_amount: nextLateFee,
+          late_fee_amount: nativeLateFee + lateFeeLines,
           total_amount: total,
         };
       });
@@ -2203,17 +2216,15 @@ export function useInvoicesState() {
       const nextAdditional = feeItemsTotal(editableFeeItems);
       const nextDiscount = feeItemsTotal(normalized);
       setForm((formPrev) => {
-        const nextLateFee = calculateCurrentFormLateFee(formPrev);
+        const nativeLateFee = calculateCurrentFormLateFee(formPrev);
+        const lateFeeLines = feeItemsTotal(editableLateFeeItems);
         const total = computeInvoiceTotal({
           rent: toNumber(formPrev.rent_amount),
           water: toNumber(formPrev.water_bill),
           electricity: toNumber(formPrev.electricity_bill),
           commonFee: toNumber(formPrev.common_fee),
-          // `nextLateFee` is already own penalty + carried lines, so it's
-          // passed whole and the line component left at zero — same
-          // convention as the neighbouring recalculate flow above.
-          nativeLateFee: nextLateFee,
-          lateFeeItems: 0,
+          nativeLateFee,
+          lateFeeItems: lateFeeLines,
           fees: nextAdditional,
           carryForward: feeItemsTotal(editableCarryForwardItems),
           discount: nextDiscount,
@@ -2221,7 +2232,7 @@ export function useInvoicesState() {
         return {
           ...formPrev,
           discount_amount: nextDiscount,
-          late_fee_amount: nextLateFee,
+          late_fee_amount: nativeLateFee + lateFeeLines,
           total_amount: total,
         };
       });

@@ -10,6 +10,7 @@ import {
   comparePolicyOnHistory,
   explainLateFeeError,
   lateFeeMode,
+  LATE_FEE_POLICIES_ENABLED,
   parsePolicyInput,
   round2,
   shiftLateFeeLineColumns,
@@ -268,6 +269,9 @@ async function reverseWaiver(supabase: SupabaseClient, userId: string, body: any
 }
 
 async function setPolicy(supabase: SupabaseClient, userId: string, body: any) {
+  if (!LATE_FEE_POLICIES_ENABLED) {
+    throw new HttpError(409, "ปิดการสร้างนโยบายค่าปรับ ระบบคิดค่าปรับด้วยกฎเดียวตามอัตราในหน้าตั้งค่า");
+  }
   const parsed = parsePolicyInput(body?.policy ?? body);
   if (!parsed.ok) throw new HttpError(400, parsed.error);
   await requirePolicies(supabase);

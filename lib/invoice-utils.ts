@@ -520,23 +520,6 @@ export const buildTransferWaterBreakdown = (
   return items;
 };
 
-export const calculateLateFeePreview = (
-  lateFeeStartDate: string | null | undefined,
-  lateFeePerDay: number | null | undefined,
-  asOfDateText: string
-) => {
-  if (!lateFeeStartDate) return { days: 0, amount: 0 };
-  const rate = Math.max(0, toNumber(lateFeePerDay));
-  if (rate <= 0) return { days: 0, amount: 0 };
-  const startDate = fromDateText(lateFeeStartDate);
-  const asOfDate = fromDateText(asOfDateText);
-  if (asOfDate < startDate) return { days: 0, amount: 0 };
-  const startUtc = Date.UTC(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
-  const asOfUtc = Date.UTC(asOfDate.getFullYear(), asOfDate.getMonth(), asOfDate.getDate());
-  const days = Math.floor((asOfUtc - startUtc) / 86400000) + 1;
-  return { days, amount: days * rate };
-};
-
 /**
  * The calendar date a late-fee accrual window started on, derived from its
  * "calculated through" date and day count. Carried-in late-fee line items

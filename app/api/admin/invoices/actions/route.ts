@@ -166,17 +166,16 @@ async function handlePost(req: Request) {
       }
       const strippedFields = guarded.stripped;
       let wasPaidBeforeSave = false;
+      let statusReopens = false;
       if ("status" in guarded.payload) {
         const authStatus = await requireAdminPermission(req, "invoice.status.update");
         if ("error" in authStatus) return authStatus.error;
-        if (!["paid", "verifying", "cancelled"].includes(String(guarded.payload.status))) {
-          guarded.payload.locked_late_fee_amount = null;
-        }
+        statusReopens = !["paid", "verifying", "cancelled"].includes(String(guarded.payload.status));
       }
       const { data: beforeMoneyRow, error: beforeError } = await authEdit.supabase
         .from("invoices")
         .select(
-          `tenant_id,room_id,rent_amount,water_bill,electricity_bill,common_fee,additional_fees_breakdown,discount_breakdown,${INVOICE_MONEY_COLUMNS.join(",")}`,
+          `tenant_id,room_id,late_fee_billed_at,rent_amount,water_bill,electricity_bill,common_fee,additional_fees_breakdown,discount_breakdown,${INVOICE_MONEY_COLUMNS.join(",")}`,
         )
         .eq("id", invoiceId)
         .maybeSingle();
@@ -191,6 +190,10 @@ async function handlePost(req: Request) {
         );
       }
       wasPaidBeforeSave = String((beforeMoneyRow as any)?.status ?? "") === "paid";
+      // Reopening an invoice unfreezes its late fee, unless a later bill already charges it.
+      if (statusReopens && !(beforeMoneyRow as any).late_fee_billed_at) {
+        guarded.payload.locked_late_fee_amount = null;
+      }
       // Protected lines (approved late-fee charges, points redemption, move-out
       // credit) are re-inserted exactly as stored, and every money column is
       // recomputed by the invoice-total engine on the merged row — the client's

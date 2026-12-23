@@ -56,11 +56,17 @@ Statuses: `draft` → `pending`/`overdue`/`partial` → `paid`, or `cancelled` a
 paid. `verifying` means a payment slip was uploaded and is awaiting admin confirmation —
 `syncInvoiceLedger` (lib/invoice-ledger.ts) will not auto-change status out of `verifying`.
 
-Late fees: the **current** month's invoice never dynamically accrues a late fee. Late fees are
-calculated once, at the point an invoice is fully paid or carried forward, and locked into
-`locked_late_fee_amount`. They show up as a line item on the **next** invoice, not as a running
-total on the invoice they originated from. See the comments in `syncInvoiceLedger` and
-`calculateLateFeeAmount`.
+Late fees, one rule (`lib/money/late-fee-rule.ts`, December 2026): the invoice's own
+`late_fee_per_day` x days from `late_fee_start_date` through the day it was paid in full (both
+counted), less `waived_late_fee_amount`. It is never added to the late invoice's own total: it is a
+line on a **later** bill. An unpaid invoice billed forward is charged up to the billing day, and
+`resyncBilledLateFees` adds the rest once the payment date is known (on the open bill holding the
+line, or as an extra line on the next open one). Sources paid before `LATE_FEE_RULE_FROM`
+(2026-12-23) are only re-priced when their frozen figure disagrees with the payment date; hand-edited
+lines and fees with no line (voided or removed) are never re-billed. Known limit: at move-out a fee
+already billed on a still-unpaid bill stays at the billed amount (`move_out_late_fee_candidates`
+skips billed sources). Creating a late-fee policy (approval mode, a second rule set) is switched off
+by `LATE_FEE_POLICIES_ENABLED` in `lib/money/late-fee-flow.ts`.
 
 Carry-forward: an unpaid invoice can be linked to a newer invoice via `invoice_carry_forwards`
 (source → target). `getCarryForwardCandidatesForTarget` computes what's eligible; a source

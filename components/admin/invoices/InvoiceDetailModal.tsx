@@ -40,7 +40,6 @@ import {
   emptyCarryForwardItem,
   emptyFeeItem,
   calculateProratedRentByBillingDay,
-  calculateLateFeePreview,
   formatLateFeeWindow,
   paymentMethodSnapshotLabel,
   UNKNOWN_PAYMENT_METHOD,
@@ -1071,7 +1070,7 @@ const loadChains = async () => {
                         </div>
                         {form.locked_late_fee_amount !== null && (
                           <p className="text-2xs text-success-600 font-bold mt-2">
-                            ✓ ล็อกค่าปรับแล้วเนื่องจากมีการชำระเงิน
+                            ✓ บันทึกยอดค่าปรับของบิลนี้แล้ว (เรียกเก็บในบิลถัดไป)
                           </p>
                         )}
                       </div>

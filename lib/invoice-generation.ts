@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { recordMoneyEvents, type MoneyEventInput } from "@/lib/money-events";
 import { INVOICE_MONEY_COLUMNS } from "@/lib/money/money-diff";
 import { toLocalDateString, toNumber, formatMoney } from "@/lib/format";
-import { computeLateFeeSnapshot, syncInvoiceLedger } from "@/lib/invoice-ledger";
+import { computeLateFeeSnapshot, resyncBilledLateFees, syncInvoiceLedger } from "@/lib/invoice-ledger";
 import { autoPostLateFees, resolveLateFeeMode } from "@/lib/money/late-fee-posting";
 import {
   clampDay,
@@ -573,6 +573,24 @@ export async function generateInvoicesForPeriod(
             reason: "frozen when billed onto a newly generated invoice",
             source: auditSource,
           });
+        }
+      }
+
+      // A fee billed once but paid later, while no open bill could take the rest,
+      // goes on the bills just created.
+      const tenantIds = (insertedInvoices ?? []).map((row: any) => String(row.tenant_id ?? "")).filter(Boolean);
+      const { data: paidBilled, error: paidBilledError } = await supabase
+        .from("invoices")
+        .select("tenant_id")
+        .in("tenant_id", tenantIds)
+        .eq("status", "paid")
+        .not("late_fee_billed_at", "is", null);
+      if (paidBilledError) bookkeepingFailures.push(`ตรวจค่าปรับส่วนที่ยังไม่เรียกเก็บไม่สำเร็จ: ${paidBilledError.message}`);
+      for (const tenantId of new Set((paidBilled ?? []).map((row: any) => String(row.tenant_id)))) {
+        try {
+          await resyncBilledLateFees(supabase, tenantId);
+        } catch (e: any) {
+          bookkeepingFailures.push(`ปรับค่าปรับตามวันที่ชำระไม่สำเร็จ: ${e?.message ?? e}`);
         }
       }
     }

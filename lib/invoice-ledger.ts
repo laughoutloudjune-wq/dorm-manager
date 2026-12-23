@@ -12,6 +12,15 @@ import { computeInvoiceTotal } from "./invoice-total";
 import { bangkokToday } from "@/lib/money/action-queue";
 import { autoPostLateFees, resolveLateFeeMode } from "@/lib/money/late-fee-posting";
 import {
+  accruedLateFee,
+  billedElsewhere,
+  ownLateFee,
+  planLateFeeTrueUp,
+  sumLateFeeRows,
+  type LateFeeBill,
+  type LateFeeLineChange,
+} from "@/lib/money/late-fee-rule";
+import {
   buildLateFeeLineDetail,
   isCarryForwardBreakdownRow,
   isInvoiceDetailEditable,
@@ -370,16 +379,7 @@ export const calculateLateFeeAmount = (
   ) {
     return Math.max(0, toNumber(invoice.locked_late_fee_amount));
   }
-  if (!invoice.late_fee_start_date) return 0;
-  const rate = Math.max(0, toNumber(invoice.late_fee_per_day));
-  if (rate <= 0) return 0;
-  const startDate = toDateOnly(invoice.late_fee_start_date);
-  const asOfDate = toDateOnly(asOfDateText);
-  if (asOfDate < startDate) return 0;
-
-  const rawLateFee = dayDiffInclusive(startDate, asOfDate) * rate;
-  const waived = Math.max(0, toNumber(invoice.waived_late_fee_amount));
-  return Math.max(0, rawLateFee - waived);
+  return accruedLateFee(invoice, asOfDateText);
 };
 
 const addCalendarDays = (date: Date, days: number) => {
@@ -833,7 +833,7 @@ export async function syncInvoiceLedger(
   let query = supabase
     .from("invoices")
     .select(
-      "id,tenant_id,total_amount,paid_amount,status,payment_history,slip_url,slip_uploaded_at,late_fee_amount,late_fee_per_day,late_fee_start_date,due_date,start_date,waived_late_fee_amount,locked_late_fee_amount",
+      "id,tenant_id,total_amount,paid_amount,status,payment_history,slip_url,slip_uploaded_at,late_fee_amount,late_fee_per_day,late_fee_start_date,due_date,start_date,waived_late_fee_amount,locked_late_fee_amount,late_fee_billed_at",
     )
     .not("status", "in", '("draft","paid","cancelled")');
 
@@ -891,10 +891,11 @@ export async function syncInvoiceLedger(
           resolveFullyPaidAtDate(invoice, todayText),
         );
       } else if (
-        nextStatus === "partial" ||
-        nextStatus === "overdue" ||
-        nextStatus === "pending"
+        !(invoice as { late_fee_billed_at?: string | null }).late_fee_billed_at &&
+        (nextStatus === "partial" || nextStatus === "overdue" || nextStatus === "pending")
       ) {
+        // A fee already on a later bill keeps its frozen figure; clearing it loses
+        // track of what was charged.
         updatePayload.locked_late_fee_amount = null;
       }
     }
@@ -973,9 +974,22 @@ export async function getCarryForwardCandidatesForTarget(
   // A paid invoice's own outstanding principal is always 0 (paid_amount ==
   // total_amount), so it never contributes a carry-forward line — only its
   // late fee, via `computeLateFeeSnapshot`, can still be candidate.
+  const billedBills = (invoices ?? []).some((row: any) => row.late_fee_billed_at)
+    ? await loadLateFeeBills(supabase, tenantId)
+    : [];
+
   const candidates = (invoices ?? []).map((row: any) => {
     const lateFeeSnapshot = computeLateFeeSnapshot(row, asOfLateFee);
     const outstanding = getInvoiceOwnOutstanding(row);
+
+    const elsewhere = row.late_fee_billed_at
+      ? billedElsewhere(String(row.id), billedBills, targetInvoiceId)
+      : 0;
+    if (elsewhere > 0) {
+      const rate = Math.max(0, toNumber(row.late_fee_per_day));
+      lateFeeSnapshot.amount = Math.max(0, lateFeeSnapshot.amount - elsewhere);
+      lateFeeSnapshot.days = rate > 0 ? Math.round(lateFeeSnapshot.amount / rate) : 0;
+    }
 
     return {
       ...row,
@@ -1023,6 +1037,20 @@ export function excludeAlreadyChargedLateFees<
       ? { ...row, late_fee_snapshot_amount: 0, late_fee_snapshot_days: 0 }
       : row,
   );
+}
+
+/** The tenant's invoices with the late-fee lines on them, and the columns a line change moves. */
+async function loadLateFeeBills(supabase: SupabaseClient, tenantId: string) {
+  const { data, error } = await supabase
+    .from("invoices")
+    .select("id,status,start_date,additional_fees_breakdown,late_fee_amount,additional_fees_total,total_amount")
+    .eq("tenant_id", tenantId);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as (LateFeeBill & {
+    late_fee_amount?: number | null;
+    additional_fees_total?: number | null;
+    total_amount?: number | null;
+  })[];
 }
 
 export async function getCarryForwardCandidates(
@@ -1083,6 +1111,16 @@ export async function refreshCarryForwardTargets(
     .in("id", targetIds);
   if (targetsError) throw new Error(targetsError.message);
 
+  // A fee already billed is re-priced only by resyncBilledLateFees. Its paid source
+  // is no longer a candidate here, so without this its line would be deleted.
+  const { data: billedRows, error: billedError } = await supabase
+    .from("invoices")
+    .select("id")
+    .in("id", paidSourceInvoiceIds)
+    .not("late_fee_billed_at", "is", null);
+  if (billedError) throw new Error(billedError.message);
+  const billedSources = new Set((billedRows ?? []).map((row: any) => String(row.id)));
+
   const refreshedInvoiceIds: string[] = [];
 
   for (const target of (targets ?? []) as any[]) {
@@ -1133,7 +1171,7 @@ export async function refreshCarryForwardTargets(
         // A line posted through the approval flow mirrors a late_fee_charges row
         // and its waivers; it is never recomputed here (that would silently
         // re-price an approved fee and drop its waived_amount).
-        if (item.late_fee_charge_id) return item;
+        if (item.late_fee_charge_id || billedSources.has(sourceId)) return item;
         changed = true;
         const fresh = freshBySource.get(sourceId);
         const feeAmount = fresh ? toNumber(fresh.late_fee_snapshot_amount) : 0;
@@ -1175,7 +1213,7 @@ export async function refreshCarryForwardTargets(
       (sum: number, item: any) => sum + toNumber(item.total_amount ?? item.amount),
       0,
     );
-    const nativeLateFee = computeLateFeeSnapshot(target, valuationDate).amount;
+    const nativeLateFee = ownLateFee(target);
 
     const totalAmount = computeInvoiceTotal({
       rent: toNumber(target.rent_amount),
@@ -1366,8 +1404,7 @@ export async function autoBillUnbilledLateFees(
       ),
     ).reduce((sum: number, item: any) => sum + toNumber(item.total_amount ?? item.amount), 0);
 
-    const valuationDate = target.issue_date || target.start_date;
-    const nativeLateFee = computeLateFeeSnapshot(target, valuationDate).amount;
+    const nativeLateFee = ownLateFee(target);
 
     const totalAmount = computeInvoiceTotal({
       rent: toNumber(target.rent_amount),
@@ -1407,28 +1444,19 @@ export async function autoBillUnbilledLateFees(
   return { billedSourceIds, updatedTargetIds };
 }
 
-export type LateFeeResync = {
-  amount: number;
-  days: number;
-  dailyRate: number;
-  asOf: string | null;
+export type LateFeeResync = LateFeeLineChange & {
   /** Source invoice's start_date, for the line's period label. */
   startDate: string;
 };
 
 /**
- * A late fee that was frozen when its invoice was carried onto a newer one is
- * only valid until the source is actually paid: the fee runs to the REAL
- * payment date. If the source is paid afterwards (the usual order: bill
- * generated on the 25th, tenant pays days later), the frozen figure is short.
- * This brings both the source's frozen amount and the late-fee line already
- * sitting on a still-editable invoice up to that payment date (room 120/2:
- * 9/2026 frozen at 1,500 on 10/26, paid 11/07 -> 2,800).
+ * A late fee billed before its invoice was paid only runs to the billing day.
+ * Once the source is paid, the fee runs to the REAL payment date: this brings
+ * the lines on the later bills, and the source's frozen figure, to that amount
+ * (room 120/2: 9/2026 billed at 1,500 on 10/26, paid 11/07 -> 2,800). The rule
+ * and what is deliberately left alone are in planLateFeeTrueUp.
  *
- * Only legacy mode (no late_fee_policies row); approval-flow lines mirror a
- * late_fee_charges row and are never re-priced here. Sources without a
- * payment_history entry are skipped: with no real payment date the only
- * "date" left is today, which would inflate an old fee. Idempotent.
+ * Only legacy mode (no late_fee_policies row). Idempotent.
  *
  * `corrections` is keyed by source invoice id so the invoice modal can patch
  * the lines it holds in memory.
@@ -1437,7 +1465,7 @@ export async function resyncBilledLateFees(
   supabase: SupabaseClient,
   tenantId: string,
   opts: { sourceIds?: string[]; beforeStartDate?: string } = {},
-): Promise<{ corrections: Record<string, LateFeeResync>; updatedTargetIds: string[] }> {
+): Promise<{ corrections: Record<string, LateFeeResync[]>; updatedTargetIds: string[] }> {
   const empty = { corrections: {}, updatedTargetIds: [] };
   if (!tenantId) return empty;
   const { mode } = await resolveLateFeeMode(supabase);
@@ -1446,143 +1474,69 @@ export async function resyncBilledLateFees(
   let query = supabase
     .from("invoices")
     .select(
-      "id,status,start_date,late_fee_per_day,late_fee_start_date,waived_late_fee_amount,locked_late_fee_amount,late_fee_billed_at,payment_history,slip_uploaded_at",
+      "id,status,start_date,late_fee_per_day,late_fee_start_date,waived_late_fee_amount,locked_late_fee_amount,late_fee_billed_at,payment_history",
     )
     .eq("tenant_id", tenantId)
     .eq("status", "paid")
-    .not("late_fee_billed_at", "is", null)
-    .not("locked_late_fee_amount", "is", null);
+    .not("late_fee_billed_at", "is", null);
   if (opts.sourceIds) query = query.in("id", opts.sourceIds);
   if (opts.beforeStartDate) query = query.lt("start_date", opts.beforeStartDate);
   const { data: sources, error } = await query;
   if (error) throw new Error(error.message);
+  if (!sources || sources.length === 0) return empty;
 
-  const corrections: Record<string, LateFeeResync> = {};
-  for (const source of (sources ?? []) as any[]) {
-    const history = Array.isArray(source.payment_history) ? source.payment_history : [];
-    if (history.length === 0 || !source.late_fee_start_date) continue;
-    const rate = Math.max(0, toNumber(source.late_fee_per_day));
-    if (rate <= 0) continue;
-    const paidDate = resolveFullyPaidAtDate(source, "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(paidDate)) continue;
-    const amount = calculateLateFeeAmount(
-      { ...source, locked_late_fee_amount: null },
-      paidDate,
-    );
-    if (amount === toNumber(source.locked_late_fee_amount)) continue;
-    const days = Math.round(amount / rate);
-    const asOf =
-      days > 0
-        ? toDateOnlyText(addCalendarDays(toDateOnly(source.late_fee_start_date), days - 1))
-        : null;
-    corrections[String(source.id)] = {
-      amount,
-      days,
-      dailyRate: rate,
-      asOf,
-      startDate: String(source.start_date ?? ""),
-    };
+  const bills = await loadLateFeeBills(supabase, tenantId);
+  const storedLines = new Map(bills.map((bill) => [String(bill.id), sumLateFeeRows(bill.additional_fees_breakdown)]));
+  const corrections: Record<string, LateFeeResync[]> = {};
+  const changedBills = new Set<string>();
+  const locks: Array<{ id: string; amount: number }> = [];
+
+  for (const source of sources as any[]) {
+    const plan = planLateFeeTrueUp(source, bills);
+    if (!plan) continue;
+    // Apply in memory first, so a second source sharing a bill builds on it.
+    for (const [billId, breakdown] of plan.breakdowns) {
+      const bill = bills.find((b) => String(b.id) === billId);
+      if (!bill) continue;
+      bill.additional_fees_breakdown = breakdown;
+      changedBills.add(billId);
+    }
+    if (plan.changes.length > 0) {
+      corrections[String(source.id)] = plan.changes.map((change) => ({
+        ...change,
+        startDate: String(source.start_date ?? ""),
+      }));
+    }
+    if (plan.lock !== null) locks.push({ id: String(source.id), amount: plan.lock });
   }
-  const sourceIds = Object.keys(corrections);
-  if (sourceIds.length === 0) return empty;
-
-  const { data: tenantInvoices, error: targetError } = await supabase
-    .from("invoices")
-    .select(
-      "id,status,rent_amount,water_bill,electricity_bill,common_fee,late_fee_per_day,late_fee_start_date,waived_late_fee_amount,locked_late_fee_amount,issue_date,start_date,additional_fees_breakdown,discount_amount",
-    )
-    .eq("tenant_id", tenantId);
-  if (targetError) throw new Error(targetError.message);
 
   const updatedTargetIds: string[] = [];
-  const fixedSources = new Set<string>();
-  for (const target of (tenantInvoices ?? []) as any[]) {
-    if (!isInvoiceDetailEditable(String(target.status ?? ""))) continue;
-    const breakdown: any[] = Array.isArray(target.additional_fees_breakdown)
-      ? target.additional_fees_breakdown
-      : [];
-    let changed = false;
-    const next = breakdown.map((row) => {
-      const sourceId = String(row?.source_invoice_id ?? "");
-      if (!isLateFeeBreakdownRow(row) || row.late_fee_charge_id || !corrections[sourceId]) return row;
-      const fix = corrections[sourceId];
-      changed = true;
-      const detail = buildLateFeeLineDetail(
-        fix.startDate,
-        fix.days,
-        fix.dailyRate,
-        fix.asOf ?? (target.issue_date || target.start_date),
-      );
-      return {
-        ...row,
-        detail,
-        label: detail,
-        unit: fix.days,
-        price_per_unit: fix.dailyRate,
-        total_amount: fix.amount,
-        amount: fix.amount,
-        days_overdue: fix.days,
-        daily_rate: fix.dailyRate,
-        snapshot_as_of: fix.asOf,
-        original_amount: fix.amount,
-      };
-    });
-    if (!changed) continue;
-    for (const row of next) {
-      const id = String(row?.source_invoice_id ?? "");
-      if (isLateFeeBreakdownRow(row) && !row.late_fee_charge_id && corrections[id]) fixedSources.add(id);
-    }
-
-    const lateFeeItemsTotal = toChargeFeeRows(next.filter(isLateFeeBreakdownRow)).reduce(
-      (sum: number, item: any) => sum + toNumber(item.total_amount ?? item.amount),
-      0,
-    );
-    const carryForwardAmount = toChargeFeeRows(next.filter(isCarryForwardBreakdownRow)).reduce(
-      (sum: number, item: any) => sum + toNumber(item.total_amount ?? item.amount),
-      0,
-    );
-    const otherFeesTotal = toChargeFeeRows(
-      next.filter((row) => !isCarryForwardBreakdownRow(row) && !isLateFeeBreakdownRow(row)),
-    ).reduce((sum: number, item: any) => sum + toNumber(item.total_amount ?? item.amount), 0);
-    const nativeLateFee = computeLateFeeSnapshot(
-      target,
-      target.issue_date || target.start_date,
-    ).amount;
-    const totalAmount = computeInvoiceTotal({
-      rent: toNumber(target.rent_amount),
-      water: toNumber(target.water_bill),
-      electricity: toNumber(target.electricity_bill),
-      commonFee: toNumber(target.common_fee),
-      nativeLateFee,
-      lateFeeItems: lateFeeItemsTotal,
-      fees: otherFeesTotal,
-      carryForward: carryForwardAmount,
-      discount: toNumber(target.discount_amount),
-    });
+  for (const bill of bills) {
+    const billId = String(bill.id);
+    if (!changedBills.has(billId)) continue;
+    // Move the three columns by exactly the change in the lines; nothing else on the bill may shift.
+    const delta = sumLateFeeRows(bill.additional_fees_breakdown) - (storedLines.get(billId) ?? 0);
     const { error: updateError } = await supabase
       .from("invoices")
       .update({
-        carry_forward_amount: carryForwardAmount,
-        late_fee_amount: nativeLateFee + lateFeeItemsTotal,
-        additional_fees_total: otherFeesTotal + lateFeeItemsTotal,
-        additional_fees_breakdown: next,
-        total_amount: totalAmount,
+        additional_fees_breakdown: bill.additional_fees_breakdown,
+        late_fee_amount: toNumber(bill.late_fee_amount) + delta,
+        additional_fees_total: toNumber(bill.additional_fees_total) + delta,
+        total_amount: toNumber(bill.total_amount) + delta,
       })
-      .eq("id", target.id);
+      .eq("id", billId);
     if (updateError) throw new Error(updateError.message);
-    updatedTargetIds.push(String(target.id));
+    updatedTargetIds.push(billId);
   }
 
-  // Only re-freeze a source whose billed line was actually updated, so the
-  // frozen amount and the line on the bill can never disagree.
-  for (const id of fixedSources) {
+  // The frozen figure is written after the bills, so it never claims more than they carry.
+  for (const lock of locks) {
     const { error: lockError } = await supabase
       .from("invoices")
-      .update({ locked_late_fee_amount: corrections[id].amount })
-      .eq("id", id);
+      .update({ locked_late_fee_amount: lock.amount })
+      .eq("id", lock.id);
     if (lockError) throw new Error(lockError.message);
   }
-  for (const id of sourceIds) if (!fixedSources.has(id)) delete corrections[id];
 
   return { corrections, updatedTargetIds };
 }
