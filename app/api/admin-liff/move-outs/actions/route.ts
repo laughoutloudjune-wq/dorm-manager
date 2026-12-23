@@ -44,6 +44,9 @@ export async function POST(req: Request) {
     }
 
     if (action === "approve") {
+      if (String(requestRow.status) === "completed") {
+        return NextResponse.json({ error: "Move-out request is already completed." }, { status: 409 });
+      }
       const approvedMoveOutDate = String(requestRow.requested_move_out_date ?? "").trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(approvedMoveOutDate)) {
         return NextResponse.json({ error: "Move-out request is missing a requested date." }, { status: 400 });
@@ -71,6 +74,9 @@ export async function POST(req: Request) {
     }
 
     if (action === "reject") {
+      if (String(requestRow.status) === "completed") {
+        return NextResponse.json({ error: "Move-out request is already completed." }, { status: 409 });
+      }
       const adminNote = body?.adminNote != null ? String(body.adminNote) : null;
 
       const { error: updateError } = await supabase
@@ -82,6 +88,25 @@ export async function POST(req: Request) {
         })
         .eq("id", requestId);
       if (updateError) return NextResponse.json({ error: updateError.message }, { status: 500 });
+
+      // Rejecting an already-approved request must also clear the date the
+      // approval wrote onto the tenant, or they stay listed as leaving.
+      if (String(requestRow.status) === "approved") {
+        const { data: approvedRow } = await supabase
+          .from("move_out_requests")
+          .select("approved_move_out_date")
+          .eq("id", requestId)
+          .maybeSingle();
+        if (approvedRow?.approved_move_out_date) {
+          const { error: clearError } = await supabase
+            .from("tenants")
+            .update({ move_out_date: null, updated_at: new Date().toISOString() })
+            .eq("id", requestRow.tenant_id)
+            .eq("status", "active")
+            .eq("move_out_date", String(approvedRow.approved_move_out_date));
+          if (clearError) return NextResponse.json({ error: clearError.message }, { status: 500 });
+        }
+      }
 
       return NextResponse.json({ success: true });
     }

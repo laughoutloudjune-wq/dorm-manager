@@ -859,7 +859,7 @@ export async function POST(req: Request) {
 
       const { data: requestRow, error: requestFetchError } = await auth.supabase
         .from("move_out_requests")
-        .select("id,tenant_id,requested_move_out_date")
+        .select("id,tenant_id,requested_move_out_date,approved_move_out_date,status")
         .eq("id", requestId)
         .maybeSingle();
 
@@ -868,6 +868,14 @@ export async function POST(req: Request) {
       }
       if (!requestRow?.id) {
         return NextResponse.json({ error: "Move-out request not found." }, { status: 404 });
+      }
+      // A completed request means the tenant was already vacated; reopening it
+      // would leave a vacated tenant with an "approved" request and no room.
+      if (String(requestRow.status) === "completed" && requestStatus !== "completed") {
+        return NextResponse.json(
+          { error: "คำขอย้ายออกนี้ดำเนินการเสร็จสิ้นแล้ว ไม่สามารถเปลี่ยนสถานะได้" },
+          { status: 409 }
+        );
       }
 
       // Approval always locks in the tenant's own requested date — there's no
@@ -905,6 +913,26 @@ export async function POST(req: Request) {
           return NextResponse.json({ error: updateTenantError.message }, { status: 500 });
         }
 
+      }
+
+      // Taking back an approval (rejected / cancelled / back to requested) must
+      // also take back the date the approval wrote onto the tenant. Left behind,
+      // the tenant keeps a move-out date that no request supports, and the
+      // move-out lists keep showing them as leaving.
+      if (
+        ["rejected", "cancelled", "requested"].includes(requestStatus) &&
+        String(requestRow.status) === "approved" &&
+        requestRow.approved_move_out_date
+      ) {
+        const { error: clearTenantDateError } = await auth.supabase
+          .from("tenants")
+          .update({ move_out_date: null, updated_at: nowIso })
+          .eq("id", String(requestRow.tenant_id))
+          .eq("status", "active")
+          .eq("move_out_date", String(requestRow.approved_move_out_date));
+        if (clearTenantDateError) {
+          return NextResponse.json({ error: clearTenantDateError.message }, { status: 500 });
+        }
       }
 
       return NextResponse.json({ success: true });
