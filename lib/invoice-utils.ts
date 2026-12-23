@@ -617,6 +617,54 @@ export const resolveWaterUsage = (reading: MeterReadingRow | null | undefined) =
   return 0;
 };
 
+type InvoiceOwnReadings = {
+  kind?: string | null;
+  electricity_reading_start?: number | string | null;
+  electricity_reading_end?: number | string | null;
+  water_reading_start?: number | string | null;
+  water_reading_end?: number | string | null;
+};
+
+/**
+ * A final (move-out) invoice stores the readings it was actually billed on
+ * (`*_reading_start` / `*_reading_end`), which differ from the room's regular
+ * `meter_readings` row for that month. Pages that only looked at
+ * `meter_readings` printed the wrong units on every final invoice and receipt
+ * (e.g. billed 348 kWh, shown 110). Overlay the invoice's own readings when it
+ * is a move-out invoice and the pair is usable (end present, positive, and not
+ * below start); anything else keeps the month's reading untouched.
+ */
+export const overlayInvoiceOwnReadings = <T extends Record<string, any> | null | undefined>(
+  reading: T,
+  invoice: InvoiceOwnReadings | null | undefined,
+): T | Record<string, any> => {
+  if (!invoice || invoice.kind !== "move_out") return reading;
+  const usable = (
+    start: number | string | null | undefined,
+    end: number | string | null | undefined,
+  ) => start != null && end != null && toNumber(end) > 0 && toNumber(end) >= toNumber(start);
+  const next: Record<string, any> = { ...(reading ?? {}) };
+  let changed = false;
+  if (usable(invoice.electricity_reading_start, invoice.electricity_reading_end)) {
+    next.previous_electricity = toNumber(invoice.electricity_reading_start);
+    next.current_electricity = toNumber(invoice.electricity_reading_end);
+    next.electricity_usage =
+      toNumber(invoice.electricity_reading_end) - toNumber(invoice.electricity_reading_start);
+    changed = true;
+  }
+  if (usable(invoice.water_reading_start, invoice.water_reading_end)) {
+    next.previous_water = toNumber(invoice.water_reading_start);
+    next.current_water = toNumber(invoice.water_reading_end);
+    next.water_usage = toNumber(invoice.water_reading_end) - toNumber(invoice.water_reading_start);
+    // Older rows expose the water pair under the generic names; keep them in step.
+    next.previous_reading = next.previous_water;
+    next.current_reading = next.current_water;
+    next.usage = next.water_usage;
+    changed = true;
+  }
+  return changed ? next : reading;
+};
+
 // When no meter_readings row is found for the invoice's room/month (e.g. the
 // row was never saved, or a room transfer means no reading exists under the
 // new room_id), fall back to inferring units from the billed amount rather

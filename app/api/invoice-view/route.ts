@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase-admin";
 import { verifyLineAccessToken } from "@/lib/line-admin-auth";
-import { isLateFeeBreakdownRow } from "@/lib/invoice-utils";
+import { isLateFeeBreakdownRow, overlayInvoiceOwnReadings } from "@/lib/invoice-utils";
 import { buildTenantStatement } from "@/lib/money/tenant-statement";
 import { getSettledCarriedInByInvoice } from "@/lib/invoice-ledger";
 import { loadPostedLateFeesBySource } from "@/lib/money/late-fee-posting";
@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     const { data: invoice, error: fetchError } = await supabase
       .from("invoices")
       .select(
-        "id,room_id,start_date,due_date,slip_uploaded_at,late_fee_per_day,late_fee_start_date,waived_late_fee_amount,locked_late_fee_amount,total_amount,paid_amount,carry_forward_amount,late_fee_amount,payment_history,rent_amount,water_bill,electricity_bill,common_fee,additional_fees_total,additional_fees_breakdown,discount_amount,discount_breakdown,status,slip_url,opened_count,first_opened_at,last_opened_at,tenants(full_name,custom_payment_method,move_in_date,line_user_id),rooms(room_number,price_month)"
+        "id,room_id,start_date,kind,electricity_reading_start,electricity_reading_end,water_reading_start,water_reading_end,due_date,slip_uploaded_at,late_fee_per_day,late_fee_start_date,waived_late_fee_amount,locked_late_fee_amount,total_amount,paid_amount,carry_forward_amount,late_fee_amount,payment_history,rent_amount,water_bill,electricity_bill,common_fee,additional_fees_total,additional_fees_breakdown,discount_amount,discount_breakdown,status,slip_url,opened_count,first_opened_at,last_opened_at,tenants(full_name,custom_payment_method,move_in_date,line_user_id),rooms(room_number,price_month)"
       )
       .eq("public_token", token)
       .maybeSingle();
@@ -154,7 +154,7 @@ export async function POST(req: Request) {
       defaultMethod: methodResult.data ?? null,
       settingsRow: settingsResult.data ?? null,
       arrearsRows: (arrearsResult as any)?.data ?? [],
-      meterReading: meterResult.data ?? null,
+      meterReading: overlayInvoiceOwnReadings(meterResult.data ?? null, invoice as any) ?? null,
     });
   } catch (error: any) {
     return NextResponse.json(

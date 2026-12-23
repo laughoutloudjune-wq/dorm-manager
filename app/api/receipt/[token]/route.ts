@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase-admin";
 import chromium from "@sparticuz/chromium";
 import puppeteer from "puppeteer-core";
+import { overlayInvoiceOwnReadings } from "@/lib/invoice-utils";
 import { classifyReceiptPayments, summarizeReceiptPayments } from "@/lib/money/receipt-payments";
 
 export const runtime = "nodejs";
@@ -150,7 +151,7 @@ export async function GET(req: Request) {
     const { data, error } = await supabase
       .from("invoices")
       .select(
-        "id,room_id,start_date,public_token,status,issue_date,due_date,total_amount,paid_amount,rent_amount,water_bill,electricity_bill,common_fee,additional_fees_total,additional_fees_breakdown,discount_amount,late_fee_amount,payment_history,slip_uploaded_at,tenants(full_name,address,phone_number,custom_receipt_profile),rooms(room_number,buildings(name))"
+        "id,room_id,start_date,kind,electricity_reading_start,electricity_reading_end,water_reading_start,water_reading_end,public_token,status,issue_date,due_date,total_amount,paid_amount,rent_amount,water_bill,electricity_bill,common_fee,additional_fees_total,additional_fees_breakdown,discount_amount,late_fee_amount,payment_history,slip_uploaded_at,tenants(full_name,address,phone_number,custom_receipt_profile),rooms(room_number,buildings(name))"
       )
       .eq("public_token", token)
       .single();
@@ -179,7 +180,7 @@ export async function GET(req: Request) {
     const readingMonth = monthStartFromDate(
       String((data as any).start_date ?? (data as any).issue_date)
     );
-    const { data: reading } = await supabase
+    const { data: monthReading } = await supabase
       .from("meter_readings")
       .select(
         "electricity_usage,water_usage,usage,previous_electricity,current_electricity,previous_water,current_water,previous_reading,current_reading"
@@ -187,6 +188,7 @@ export async function GET(req: Request) {
       .eq("room_id", String((data as any).room_id))
       .eq("reading_month", readingMonth)
       .maybeSingle();
+    const reading = overlayInvoiceOwnReadings(monthReading, data as any);
     // `invoice_arrears_snapshots` is a permanent audit log written once at
     // generation time — it is never updated or cleared when an admin later
     // edits or recalculates this invoice's carry-forward, so reading it

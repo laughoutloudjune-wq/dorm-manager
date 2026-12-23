@@ -9,7 +9,12 @@ import {
   snapshotFromPaymentMethodRow,
   OPEN_INVOICE_STATUSES,
 } from "@/lib/invoice-ledger";
-import { isLateFeeBreakdownRow, isInvoiceDetailEditable, buildRuleBreakdown } from "@/lib/invoice-utils";
+import {
+  isLateFeeBreakdownRow,
+  isInvoiceDetailEditable,
+  buildRuleBreakdown,
+  overlayInvoiceOwnReadings,
+} from "@/lib/invoice-utils";
 import { chargesFromInvoiceRow, computeInvoiceTotal } from "@/lib/invoice-total";
 import { recordMoneyEvent, recordMoneyEvents, type MoneyEventInput } from "@/lib/money-events";
 import { clearSlipUrlsFromHistory } from "@/lib/money/clear-slip-history";
@@ -1144,7 +1149,7 @@ async function handlePost(req: Request) {
       if (!invoiceId || !roomId || !readingMonth) {
         return NextResponse.json({ error: "Missing invoiceId, roomId, or readingMonth." }, { status: 400 });
       }
-      const [readingRes, snapshotRes] = await Promise.all([
+      const [readingRes, snapshotRes, ownRes] = await Promise.all([
         auth.supabase
           .from("meter_readings")
           .select(
@@ -1158,11 +1163,16 @@ async function handlePost(req: Request) {
           .select("id,source_invoice_id,snapshot_as_of,principal_amount,late_fee_amount,days_overdue,daily_rate")
           .eq("target_invoice_id", invoiceId)
           .order("created_at", { ascending: true }),
+        auth.supabase
+          .from("invoices")
+          .select("kind,electricity_reading_start,electricity_reading_end,water_reading_start,water_reading_end")
+          .eq("id", invoiceId)
+          .maybeSingle(),
       ]);
       if (readingRes.error) return NextResponse.json({ error: readingRes.error.message }, { status: 500 });
       if (snapshotRes.error) return NextResponse.json({ error: snapshotRes.error.message }, { status: 500 });
       return NextResponse.json({
-        reading: readingRes.data ?? null,
+        reading: overlayInvoiceOwnReadings(readingRes.data ?? null, ownRes.data as any) ?? null,
         arrearsSnapshots: snapshotRes.data ?? [],
       });
     }
