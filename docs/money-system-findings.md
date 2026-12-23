@@ -265,3 +265,6 @@ Billed below the rule, left unchanged until the owner decides (billed / due unde
 
 119/2 October 2026 is billed 1,500 and still unpaid; the rest is added when it is paid.
 
+119/2 August 2026: its 1,500 fee was only on the September bill, which is cancelled. The August bill is
+still unpaid and still marked as billed, so the fee is on no live bill and the true-up leaves it alone.
+Cancelling a bill does not release the late fees it carried; owner to say whether that is intended.
