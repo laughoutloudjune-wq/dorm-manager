@@ -613,10 +613,88 @@ export async function POST(req: Request) {
       if (reqRes.error) return NextResponse.json({ error: reqRes.error.message }, { status: 500 });
       if (tenRes.error) return NextResponse.json({ error: tenRes.error.message }, { status: 500 });
       if (settlementRes.error) return NextResponse.json({ error: settlementRes.error.message }, { status: 500 });
+      // History of people who have left: every inactive tenant whose room was
+      // cleared. Their own row has no room any more (room_id is nulled at
+      // settlement), so the room comes from the settlement record, or failing
+      // that from their latest invoice. Without this the "moved out" tab showed
+      // "-" for the room and never listed tenants who had no request row.
+      const pastRes = await auth.supabase
+        .from("tenants")
+        .select("id,full_name,move_in_date,move_out_date")
+        .eq("status", "inactive")
+        .is("room_id", null)
+        .order("move_out_date", { ascending: false });
+      if (pastRes.error) return NextResponse.json({ error: pastRes.error.message }, { status: 500 });
+      const pastIds = (pastRes.data ?? []).map((t: any) => String(t.id));
+      let pastTenants: any[] = [];
+      if (pastIds.length > 0) {
+        const [setRes, payRes, invRes] = await Promise.all([
+          auth.supabase
+            .from("move_out_settlements")
+            .select("tenant_id,room_id,settlement,created_at")
+            .in("tenant_id", pastIds)
+            .is("voided_at", null)
+            .order("created_at", { ascending: false }),
+          auth.supabase
+            .from("refund_payouts")
+            .select("tenant_id,amount")
+            .in("tenant_id", pastIds)
+            .is("voided_at", null),
+          auth.supabase
+            .from("invoices")
+            .select("tenant_id,room_id,created_at")
+            .in("tenant_id", pastIds)
+            .not("room_id", "is", null)
+            .order("created_at", { ascending: false }),
+        ]);
+        // Optional enrichment: a failure here must not hide the history itself.
+        const settleByTenant = new Map<string, any>();
+        for (const r of setRes.data ?? []) if (!settleByTenant.has(String(r.tenant_id))) settleByTenant.set(String(r.tenant_id), r);
+        const paidByTenant = new Map<string, number>();
+        for (const r of payRes.data ?? []) {
+          const k = String(r.tenant_id);
+          paidByTenant.set(k, (paidByTenant.get(k) ?? 0) + Number(r.amount ?? 0));
+        }
+        const invRoomByTenant = new Map<string, string>();
+        for (const r of invRes.data ?? []) if (!invRoomByTenant.has(String(r.tenant_id))) invRoomByTenant.set(String(r.tenant_id), String(r.room_id));
+        const roomIds = Array.from(
+          new Set(
+            pastIds
+              .map((id) => (settleByTenant.get(id)?.room_id ? String(settleByTenant.get(id).room_id) : invRoomByTenant.get(id)))
+              .filter(Boolean) as string[]
+          )
+        );
+        const roomsRes = roomIds.length
+          ? await auth.supabase.from("rooms").select("id,room_number,buildings(name)").in("id", roomIds)
+          : { data: [] as any[] };
+        const roomById = new Map<string, any>();
+        for (const r of (roomsRes.data ?? []) as any[]) roomById.set(String(r.id), r);
+        pastTenants = (pastRes.data ?? []).map((t: any) => {
+          const id = String(t.id);
+          const st = settleByTenant.get(id);
+          const roomId = st?.room_id ? String(st.room_id) : invRoomByTenant.get(id) ?? null;
+          const room = roomId ? roomById.get(roomId) : null;
+          const b = room?.buildings;
+          const refundDue = st ? Number(st.settlement?.refundDue ?? 0) : null;
+          const refundPaid = paidByTenant.get(id) ?? 0;
+          return {
+            id,
+            full_name: t.full_name,
+            move_in_date: t.move_in_date,
+            move_out_date: t.move_out_date,
+            room_number: room?.room_number ?? null,
+            building: (Array.isArray(b) ? b[0]?.name : b?.name) ?? null,
+            settled_at: st?.created_at ?? null,
+            refund_due: refundDue,
+            refund_paid: refundPaid,
+          };
+        });
+      }
       return NextResponse.json({
         requests: reqRes.data ?? [],
         tenantsWithDate: tenRes.data ?? [],
         pendingSettlementTenants: settlementRes.data ?? [],
+        pastTenants,
       });
     }
 

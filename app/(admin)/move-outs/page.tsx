@@ -41,6 +41,18 @@ type TenantWithMoveOut = {
     | null;
 };
 
+type PastTenant = {
+  id: string;
+  full_name: string;
+  move_in_date: string | null;
+  move_out_date: string | null;
+  room_number: string | null;
+  building: string | null;
+  settled_at: string | null;
+  refund_due: number | null;
+  refund_paid: number;
+};
+
 const roomFromNested = (rooms: TenantWithMoveOut["rooms"]) => {
   if (!rooms) return { room: "-", building: "—" };
   const r = Array.isArray(rooms) ? rooms[0] : rooms;
@@ -98,6 +110,7 @@ export default function MoveOutsPage() {
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [tenantsWithDate, setTenantsWithDate] = useState<TenantWithMoveOut[]>([]);
   const [pendingSettlementTenants, setPendingSettlementTenants] = useState<TenantWithMoveOut[]>([]);
+  const [pastTenants, setPastTenants] = useState<PastTenant[]>([]);
 
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -128,11 +141,13 @@ export default function MoveOutsPage() {
       // (final_move_out/abandon_room), so a non-null room_id here means the
       // settlement invoice hasn't been made yet.
       setPendingSettlementTenants((result.pendingSettlementTenants ?? []) as TenantWithMoveOut[]);
+      setPastTenants((result.pastTenants ?? []) as PastTenant[]);
     } catch (error: any) {
       toast.error(error?.message ?? "โหลดข้อมูลย้ายออกไม่สำเร็จ");
       setRequests([]);
       setTenantsWithDate([]);
       setPendingSettlementTenants([]);
+      setPastTenants([]);
     } finally {
       setLoading(false);
     }
@@ -232,12 +247,53 @@ export default function MoveOutsPage() {
       });
     });
 
+    // People who have already left. A tenant's own row no longer carries a room
+    // after settlement, so take room, actual date and refund state from the
+    // history list; add anyone who never had a request row (they were missing).
+    pastTenants.forEach((p) => {
+      const refund =
+        p.settled_at == null
+          ? { text: "ไม่มีบันทึกสรุปยอด", tone: "none" as const }
+          : (p.refund_due ?? 0) <= 0
+          ? { text: "ไม่มียอดคืน", tone: "none" as const }
+          : p.refund_paid >= (p.refund_due ?? 0)
+          ? { text: `คืนมัดจำแล้ว ${p.refund_paid.toLocaleString("th-TH")} บาท`, tone: "paid" as const }
+          : { text: `ค้างคืน ${((p.refund_due ?? 0) - p.refund_paid).toLocaleString("th-TH")} บาท`, tone: "owed" as const };
+      const patch = {
+        room: p.room_number ?? "-",
+        building: p.building ?? "—",
+        actual_move_out_date: p.move_out_date,
+        has_settlement: p.settled_at != null,
+        refund,
+      };
+      const existing = Array.from(map.values()).find((u) => u.tenant_id === p.id && u.status === "completed");
+      if (existing) {
+        Object.assign(existing, patch);
+        return;
+      }
+      if (Array.from(map.values()).some((u) => u.tenant_id === p.id && u.status !== "cancelled" && u.status !== "rejected")) return;
+      map.set(`past-${p.id}`, {
+        key: `past-${p.id}`,
+        tenant_id: p.id,
+        tenant_name: p.full_name,
+        move_out_date: p.move_out_date,
+        requested_move_out_date: p.move_out_date,
+        approved_move_out_date: null,
+        sort_date: p.move_out_date ? new Date(`${p.move_out_date}T00:00:00`).getTime() : 0,
+        status: "completed",
+        status_label: requestStatusThai("completed"),
+        source: "admin",
+        notice_date: null,
+        ...patch,
+      });
+    });
+
     return Array.from(map.values()).sort((a, b) => {
       if (a.status === "requested" && b.status !== "requested") return -1;
       if (b.status === "requested" && a.status !== "requested") return 1;
       return a.sort_date - b.sort_date;
     });
-  }, [requests, tenantsWithDate, pendingSettlementTenants]);
+  }, [requests, tenantsWithDate, pendingSettlementTenants, pastTenants]);
 
   const requestedCount = unifiedList.filter((r) => r.status === "requested").length;
   const approvedCount = unifiedList.filter((r) => r.status === "approved" || r.status === "manual").length;
@@ -467,6 +523,19 @@ export default function MoveOutsPage() {
                                   อนุมัติ: {formatThai(row.approved_move_out_date)}
                                 </span>
                               )}
+                            {row.actual_move_out_date && row.actual_move_out_date !== row.requested_move_out_date && (
+                              <span className="text-2xs text-slate-400">
+                                ย้ายออกจริง: {formatThai(row.actual_move_out_date)}
+                              </span>
+                            )}
+                            {row.refund && row.refund.tone !== "none" && (
+                              <span className={`text-2xs font-medium ${row.refund.tone === "owed" ? "text-warning-700" : "text-success-700"}`}>
+                                {row.refund.text}
+                              </span>
+                            )}
+                            {row.refund && row.refund.tone === "none" && (
+                              <span className="text-2xs text-slate-400">{row.refund.text}</span>
+                            )}
                             {row.notice_date && (
                               <span className="text-2xs text-slate-400">แจ้งเมื่อ: {formatThai(row.notice_date)}</span>
                             )}
@@ -484,7 +553,7 @@ export default function MoveOutsPage() {
                           )}
                         </td>
                         <td className="flex items-center gap-1 px-5 py-3.5">
-                          {row.status === "completed" && (
+                          {row.status === "completed" && row.has_settlement !== false && (
                             <Link
                               href={`/move-outs/summary?tenant=${encodeURIComponent(row.tenant_id)}`}
                               className={buttonClasses({ variant: "ghost", size: "sm" })}
