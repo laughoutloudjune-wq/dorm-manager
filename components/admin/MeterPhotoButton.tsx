@@ -1,0 +1,100 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Camera, Check, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import {
+  uploadMeterPhoto,
+  type MeterPhotoAuth,
+  type MeterPhotoUtility,
+} from "@/lib/meter-photo-client";
+
+/**
+ * Camera button for one meter. Opens the phone camera (or a file picker on
+ * desktop), shrinks the picture, uploads it, and turns into a green tick that
+ * links to the photo. `highlight` marks a reading the server refused to save
+ * because its photo is missing.
+ */
+export function MeterPhotoButton({
+  auth,
+  roomId,
+  utility,
+  readingMonth,
+  moveOutTenantId,
+  url,
+  hasPhoto,
+  highlight,
+  onUploaded,
+  label,
+  large,
+}: {
+  auth: MeterPhotoAuth;
+  roomId: string;
+  utility: MeterPhotoUtility;
+  readingMonth: string;
+  moveOutTenantId?: string;
+  url?: string | null;
+  hasPhoto: boolean;
+  highlight?: boolean;
+  onUploaded: (url: string | null) => void;
+  label?: string;
+  /** Full-width touch-sized button (LINE meter app). */
+  large?: boolean;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const result = await uploadMeterPhoto({ auth, file, roomId, utility, readingMonth, moveOutTenantId });
+      onUploaded(result.url);
+    } catch (error: any) {
+      toast.error(error?.message ?? "อัปโหลดรูปมิเตอร์ไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const tone = hasPhoto
+    ? "border-success-300 bg-success-50 text-success-700"
+    : highlight
+    ? "border-danger-400 bg-danger-50 text-danger-700"
+    : "border-slate-300 bg-white text-slate-600";
+
+  return (
+    <span className={large ? "flex w-full items-center gap-2" : "inline-flex items-center gap-1"}>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(event) => void handleFile(event.target.files?.[0])}
+      />
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => inputRef.current?.click()}
+        aria-label={hasPhoto ? "ถ่ายรูปมิเตอร์ใหม่" : "ถ่ายรูปมิเตอร์"}
+        className={`${large ? "flex h-11 flex-1 justify-center gap-2 text-sm" : "inline-flex h-8 gap-1 text-xs"} items-center rounded-control border px-2 font-medium ${tone} disabled:opacity-60`}
+      >
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : hasPhoto ? (
+          <Check className="h-3.5 w-3.5" />
+        ) : (
+          <Camera className="h-3.5 w-3.5" />
+        )}
+        {large ? (busy ? "กำลังอัปโหลด..." : hasPhoto ? "มีรูปแล้ว · ถ่ายใหม่" : "ถ่ายรูปมิเตอร์") : label}
+      </button>
+      {hasPhoto && url && (
+        <a href={url} target="_blank" rel="noreferrer" className={large ? "shrink-0 px-2 text-sm text-primary-600 underline" : "text-2xs text-primary-600 underline"}>
+          ดูรูป
+        </a>
+      )}
+    </span>
+  );
+}

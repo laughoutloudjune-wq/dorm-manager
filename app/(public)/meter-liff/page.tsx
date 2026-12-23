@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MeterPhotoButton } from "@/components/admin/MeterPhotoButton";
+import { fetchMeterPhotoStatus } from "@/lib/meter-photo-client";
 
 type LiffProfile = {
   userId: string;
@@ -56,6 +58,24 @@ export default function MeterLiffPage() {
   const [floorFilter, setFloorFilter] = useState("all");
 
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  // Readings as loaded, to tell a changed reading (needs a photo) from an untouched one.
+  const [originals, setOriginals] = useState<Record<string, number>>({});
+  const [onlyPending, setOnlyPending] = useState(false);
+  // "roomId:utility" → photo for the selected month. `photoMissing` is the set
+  // the server refused to save for lack of a photo.
+  const [photos, setPhotos] = useState<Record<string, string | null>>({});
+  const [photoMissing, setPhotoMissing] = useState<Set<string>>(new Set());
+
+  const loadPhotos = async () => {
+    if (!accessToken) return;
+    try {
+      const list = await fetchMeterPhotoStatus({ accessToken }, month);
+      setPhotos(Object.fromEntries(list.map((p) => [`${p.room_id}:${p.utility}`, p.url])));
+    } catch {
+      setPhotos({});
+    }
+  };
 
   const postJson = async (url: string, payload: Record<string, unknown>) => {
     const response = await fetch(url, {
@@ -67,7 +87,7 @@ export default function MeterLiffPage() {
       body: JSON.stringify(payload),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data?.error ?? "Request failed");
+    if (!response.ok) throw Object.assign(new Error(data?.error ?? "Request failed"), { missing: data?.missing });
     return data;
   };
 
@@ -79,6 +99,14 @@ export default function MeterLiffPage() {
       const nextRows = (data?.rows ?? []) as MeterRow[];
       setRows(nextRows);
       setRates(data?.rates ?? { water_rate: 0, electricity_rate: 0 });
+      setOriginals(
+        Object.fromEntries(
+          nextRows.flatMap((row) => [
+            [`${row.room_id}:electricity`, row.current_electricity],
+            [`${row.room_id}:water`, row.current_water],
+          ])
+        )
+      );
       setDraftInputs(() => {
         const next: Record<string, string> = {};
         for (const row of nextRows) {
@@ -105,9 +133,13 @@ export default function MeterLiffPage() {
         action: "save_all",
         rows,
       });
+      setPhotoMissing(new Set());
       setMessage("บันทึกมิเตอร์สำเร็จ");
       await loadMeters();
     } catch (error: any) {
+      setPhotoMissing(
+        new Set(((error?.missing ?? []) as Array<{ room_id: string; utility: string }>).map((m) => `${m.room_id}:${m.utility}`))
+      );
       setMessage(error?.message ?? "บันทึกมิเตอร์ไม่สำเร็จ");
     } finally {
       setSaving(false);
@@ -142,6 +174,7 @@ export default function MeterLiffPage() {
   useEffect(() => {
     if (!accessToken) return;
     void loadMeters();
+    void loadPhotos();
   }, [accessToken, month]);
 
   const buildingOptions = useMemo(() => {
@@ -226,86 +259,62 @@ export default function MeterLiffPage() {
     );
   };
 
-  const focusNext = (roomId: string) => {
+  const focusNext = (roomId: string, utility: UtilityMode) => {
+    if (utility === "electricity") {
+      inputRefs.current[`${roomId}:water`]?.focus();
+      return;
+    }
     const idx = orderedRoomIds.indexOf(roomId);
-    if (idx < 0) return;
-    const nextId = orderedRoomIds[idx + 1];
+    const nextId = idx >= 0 ? orderedRoomIds[idx + 1] : undefined;
     if (!nextId) return;
-    inputRefs.current[`${nextId}:${mode}`]?.focus();
+    inputRefs.current[`${nextId}:electricity`]?.focus();
+    cardRefs.current[nextId]?.scrollIntoView({ block: "center", behavior: "smooth" });
   };
 
-  const usageValue = (row: MeterRow) => (mode === "electricity" ? row.electricity_usage : row.water_usage);
-  const previousValue = (row: MeterRow) =>
-    mode === "electricity" ? row.previous_electricity : row.previous_water;
-  const currentValue = (row: MeterRow) => (mode === "electricity" ? row.current_electricity : row.current_water);
-  const currentDraftValue = (row: MeterRow) => {
-    const key = `${row.room_id}:${mode}`;
-    const draft = draftInputs[key];
-    if (draft != null) return draft;
-    const current = currentValue(row);
-    return current === 0 ? "" : String(current);
+  const UTILITIES: UtilityMode[] = ["electricity", "water"];
+  const valueOf = (row: MeterRow, u: UtilityMode) => (u === "electricity" ? row.current_electricity : row.current_water);
+  const prevOf = (row: MeterRow, u: UtilityMode) => (u === "electricity" ? row.previous_electricity : row.previous_water);
+  const usageOf = (row: MeterRow, u: UtilityMode) => (u === "electricity" ? row.electricity_usage : row.water_usage);
+
+  // empty → nothing typed; needs_photo → changed reading without a photo; ok → done.
+  const meterState = (row: MeterRow, u: UtilityMode): "empty" | "needs_photo" | "ok" => {
+    const key = `${row.room_id}:${u}`;
+    const current = valueOf(row, u);
+    if (current === 0) return "empty";
+    const changed = current !== (originals[key] ?? 0);
+    const hasPhoto = key in photos;
+    if (photoMissing.has(key) && !hasPhoto) return "needs_photo";
+    return changed && !hasPhoto ? "needs_photo" : "ok";
   };
+  const roomDone = (row: MeterRow) => UTILITIES.every((u) => meterState(row, u) === "ok");
 
-  const usageColorClass = (usage: number) =>
-    usage < 0 ? "text-rose-600" : usage > 0 ? "text-emerald-600" : "text-slate-700";
+  const doneCount = rows.filter(roomDone).length;
+  const needPhotoCount = rows.reduce(
+    (n, row) => n + UTILITIES.filter((u) => meterState(row, u) === "needs_photo").length,
+    0
+  );
+  const shownGroups = groupedVisibleRows
+    .map(([name, list]) => [name, onlyPending ? list.filter((r) => !roomDone(r)) : list] as const)
+    .filter(([, list]) => list.length > 0);
 
-  const modeTheme = mode === "electricity"
-    ? {
-        tabActive: "bg-amber-500 text-white",
-        panel: "border-amber-200",
-        heading: "text-amber-700",
-      }
-    : {
-        tabActive: "bg-sky-500 text-white",
-        panel: "border-sky-200",
-        heading: "text-sky-700",
-      };
+  const theme = {
+    electricity: { label: "ไฟฟ้า", unit: "หน่วย", chip: "bg-amber-100 text-amber-800", ring: "focus:border-amber-500 focus:ring-amber-200", rate: rates.electricity_rate },
+    water: { label: "น้ำ", unit: "หน่วย", chip: "bg-sky-100 text-sky-800", ring: "focus:border-sky-500 focus:ring-sky-200", rate: rates.water_rate },
+  } as const;
 
   return (
-    <div className="min-h-screen bg-slate-100 px-3 py-4">
-      <div className="mx-auto w-full max-w-md space-y-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-slate-500">Apartment Flow - Meter LIFF</p>
-          <h1 className="mt-1 text-lg font-semibold text-slate-900">บันทึกมิเตอร์</h1>
-          {profile && <p className="mt-2 text-sm text-slate-600">{profile.displayName}</p>}
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-          <label className="mb-1 block text-xs font-medium text-slate-500">เดือนข้อมูล</label>
-          <input
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
-
-        <div className={`rounded-2xl border bg-white p-3 shadow-sm ${modeTheme.panel}`}>
-          <p className={`mb-2 text-xs font-semibold ${modeTheme.heading}`}>1) เลือกประเภทมิเตอร์</p>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setMode("electricity")}
-              className={`rounded-xl px-3 py-2 text-sm font-semibold ${
-                mode === "electricity" ? "bg-amber-500 text-white" : "bg-slate-100 text-slate-700"
-              }`}
-            >
-              ไฟฟ้า
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("water")}
-              className={`rounded-xl px-3 py-2 text-sm font-semibold ${
-                mode === "water" ? "bg-sky-500 text-white" : "bg-slate-100 text-slate-700"
-              }`}
-            >
-              น้ำ
-            </button>
+    <div className="min-h-screen bg-slate-100 pb-28">
+      <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-3 pb-3 pt-3 backdrop-blur">
+        <div className="mx-auto w-full max-w-md space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-lg font-semibold text-slate-900">บันทึกมิเตอร์</h1>
+            <input
+              type="month"
+              value={month}
+              onChange={(e) => setMonth(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
+            />
           </div>
-        </div>
-
-        <div className={`rounded-2xl border bg-white p-3 shadow-sm ${modeTheme.panel}`}>
-          <p className={`mb-2 text-xs font-semibold ${modeTheme.heading}`}>2) เลือกอาคารและชั้น</p>
           <div className="grid grid-cols-2 gap-2">
             <select
               value={buildingFilter}
@@ -316,9 +325,9 @@ export default function MeterLiffPage() {
               className="rounded-xl border border-slate-300 px-2 py-2 text-sm"
             >
               <option value="all">ทุกอาคาร</option>
-              {buildingOptions.map((building) => (
-                <option key={building} value={building}>
-                  {building}
+              {buildingOptions.map((b) => (
+                <option key={b} value={b}>
+                  {b}
                 </option>
               ))}
             </select>
@@ -328,109 +337,168 @@ export default function MeterLiffPage() {
               className="rounded-xl border border-slate-300 px-2 py-2 text-sm"
             >
               <option value="all">ทุกชั้น</option>
-              {floorOptions.map((floor) => (
-                <option key={floor} value={floor}>
-                  ชั้น {floor}
+              {floorOptions.map((f) => (
+                <option key={f} value={f}>
+                  ชั้น {f}
                 </option>
               ))}
             </select>
           </div>
-          <p className="mt-2 text-xs text-slate-500">
-            อัตรา {mode === "electricity" ? "ค่าไฟ" : "ค่าน้ำ"}{" "}
-            {mode === "electricity" ? rates.electricity_rate : rates.water_rate}/หน่วย
-          </p>
-        </div>
-
-        {message && (
-          <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-700">
-            {message}
+          <div>
+            <div className="mb-1 flex items-center justify-between text-xs text-slate-600">
+              <span>
+                เสร็จแล้ว {doneCount}/{rows.length} ห้อง
+                {needPhotoCount > 0 && <span className="ml-2 font-semibold text-danger-600">ขาดรูป {needPhotoCount}</span>}
+              </span>
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} />
+                เฉพาะที่ยังไม่เสร็จ
+              </label>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
+              <div
+                className="h-full bg-success-500 transition-all"
+                style={{ width: `${rows.length ? (doneCount / rows.length) * 100 : 0}%` }}
+              />
+            </div>
           </div>
+        </div>
+      </div>
+
+      <div className="mx-auto w-full max-w-md space-y-3 px-3 pt-3">
+        {message && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-700">{message}</div>
         )}
 
         {loadingAuth ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
-            กำลังเชื่อมต่อ LINE LIFF...
-          </div>
+          <div className="rounded-2xl bg-white p-4 text-sm text-slate-500">กำลังเชื่อมต่อ LINE LIFF...</div>
         ) : loadingRows ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
-            กำลังโหลดข้อมูลมิเตอร์...
+          <div className="rounded-2xl bg-white p-4 text-sm text-slate-500">กำลังโหลดข้อมูลมิเตอร์...</div>
+        ) : shownGroups.length === 0 ? (
+          <div className="rounded-2xl bg-white p-4 text-sm text-slate-500">
+            {onlyPending && rows.length > 0 ? "ทุกห้องเสร็จแล้ว 🎉" : "ไม่พบข้อมูลห้องตามตัวกรองที่เลือก"}
           </div>
         ) : (
-          <>
-            {groupedVisibleRows.length === 0 ? (
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
-                ไม่พบข้อมูลห้องตามตัวกรองที่เลือก
-              </div>
-            ) : (
-              groupedVisibleRows.map(([buildingName, buildingRows]) => (
-                <div
-                  key={`${mode}:${buildingName}`}
-                  className={`overflow-hidden rounded-xl border bg-white ${modeTheme.panel}`}
-                >
-                  <div className="bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700">
-                    อาคาร {buildingName}
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="bg-slate-100">
-                          <th className="px-2 py-1.5 text-left">ห้อง</th>
-                          <th className="px-2 py-1.5 text-right">ก่อนหน้า</th>
-                          <th className="px-2 py-1.5 text-right">ปัจจุบัน</th>
-                          <th className="px-2 py-1.5 text-right">หน่วยใช้</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {buildingRows.map((row) => (
-                          <tr key={`${mode}:${row.room_id}`} className="border-t border-slate-100">
-                            <td className="px-2 py-1.5">{row.room_number}</td>
-                            <td className="px-2 py-1.5 text-right">{previousValue(row)}</td>
-                            <td className="px-2 py-1.5 text-right">
+          shownGroups.map(([buildingName, buildingRows]) => (
+            <section key={buildingName} className="space-y-3">
+              <h2 className="px-1 text-xs font-semibold text-slate-600">อาคาร {buildingName}</h2>
+              {buildingRows.map((row) => {
+                const done = roomDone(row);
+                return (
+                  <div
+                    key={row.room_id}
+                    ref={(el) => {
+                      cardRefs.current[row.room_id] = el;
+                    }}
+                    className={`rounded-2xl border bg-white p-3 shadow-sm ${done ? "border-success-300" : "border-slate-200"}`}
+                  >
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-base font-semibold text-slate-900">ห้อง {row.room_number}</span>
+                      {done && <span className="rounded-full bg-success-100 px-2 py-0.5 text-xs font-medium text-success-700">เสร็จแล้ว</span>}
+                    </div>
+                    <div className="space-y-3">
+                      {UTILITIES.map((u) => {
+                        const key = `${row.room_id}:${u}`;
+                        const state = meterState(row, u);
+                        const usage = usageOf(row, u);
+                        const draft = draftInputs[key] ?? (valueOf(row, u) === 0 ? "" : String(valueOf(row, u)));
+                        return (
+                          <div key={u} className="rounded-xl bg-slate-50 p-2.5">
+                            <div className="mb-1.5 flex items-center justify-between text-xs">
+                              <span className={`rounded-full px-2 py-0.5 font-semibold ${theme[u].chip}`}>{theme[u].label}</span>
+                              <span className="text-slate-500">ครั้งก่อน {prevOf(row, u)}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
                               <input
-                                ref={(element) => {
-                                  inputRefs.current[`${row.room_id}:${mode}`] = element;
+                                ref={(el) => {
+                                  inputRefs.current[key] = el;
                                 }}
                                 type="text"
                                 inputMode="numeric"
                                 enterKeyHint="next"
                                 pattern="[0-9]*"
-                                value={currentDraftValue(row)}
-                                placeholder="-"
-                                onChange={(e) => setCurrentValue(row.room_id, mode, e.target.value)}
-                                onBlur={() => commitIfEmpty(row.room_id, mode)}
+                                value={draft}
+                                placeholder="เลขมิเตอร์ปัจจุบัน"
+                                onChange={(e) => setCurrentValue(row.room_id, u, e.target.value)}
+                                onBlur={() => commitIfEmpty(row.room_id, u)}
                                 onKeyDown={(e) => {
                                   if (e.key !== "Enter") return;
                                   e.preventDefault();
-                                  commitIfEmpty(row.room_id, mode);
-                                  focusNext(row.room_id);
+                                  commitIfEmpty(row.room_id, u);
+                                  focusNext(row.room_id, u);
                                 }}
-                                className="w-20 rounded border border-slate-300 px-1 py-0.5 text-right"
+                                className={`h-12 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-right text-xl font-semibold tabular-nums outline-none focus:ring-2 ${theme[u].ring}`}
                               />
-                            </td>
-                            <td className={`px-2 py-1.5 text-right font-semibold ${usageColorClass(usageValue(row))}`}>
-                              {usageValue(row)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                              <div className="w-24 text-right text-xs leading-tight">
+                                {state === "empty" ? (
+                                  <span className="text-slate-400">ยังไม่กรอก</span>
+                                ) : (
+                                  <>
+                                    <div className={`text-base font-semibold ${usage < 0 ? "text-danger-600" : "text-slate-900"}`}>
+                                      {usage} <span className="text-xs font-normal text-slate-500">{theme[u].unit}</span>
+                                    </div>
+                                    {usage < 0 ? (
+                                      <div className="text-danger-600">ต่ำกว่าครั้งก่อน</div>
+                                    ) : (
+                                      <div className="text-slate-500">≈ ฿{(usage * toNumber(theme[u].rate)).toLocaleString()}</div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="mt-2 flex items-center gap-2">
+                              <MeterPhotoButton
+                                large
+                                auth={{ accessToken }}
+                                roomId={row.room_id}
+                                utility={u}
+                                readingMonth={row.reading_month}
+                                hasPhoto={key in photos}
+                                url={photos[key]}
+                                highlight={state === "needs_photo"}
+                                onUploaded={(url) => {
+                                  setPhotos((prev) => ({ ...prev, [key]: url }));
+                                  setPhotoMissing((prev) => {
+                                    const next = new Set(prev);
+                                    next.delete(key);
+                                    return next;
+                                  });
+                                }}
+                              />
+                            </div>
+                            {state === "needs_photo" && (
+                              <p className="mt-1 text-xs font-medium text-danger-600">ต้องถ่ายรูปมิเตอร์ก่อนบันทึก</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))
-            )}
+                );
+              })}
+            </section>
+          ))
+        )}
+      </div>
 
+      {!loadingAuth && rows.length > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur">
+          <div className="mx-auto w-full max-w-md">
             <button
               type="button"
               onClick={() => void saveMeters()}
               disabled={saving}
-              className="w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+              className="h-12 w-full rounded-xl bg-primary-600 text-base font-semibold text-white disabled:opacity-60"
             >
-              {saving ? "กำลังบันทึก..." : "บันทึกมิเตอร์ทั้งหมด"}
+              {saving
+                ? "กำลังบันทึก..."
+                : needPhotoCount > 0
+                ? `บันทึก (ขาดรูป ${needPhotoCount} มิเตอร์)`
+                : "บันทึกมิเตอร์ทั้งหมด"}
             </button>
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-

@@ -12,6 +12,8 @@ import { Building2, Droplets, Save, UserRound, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { toNumber, toLocalDateString, formatThaiDateShort, monthStartFromDateString } from "@/lib/format";
 import { useMeterReadingsRawData } from "@/lib/hooks/use-data";
+import { MeterPhotoButton } from "@/components/admin/MeterPhotoButton";
+import { fetchMeterPhotoStatus, type MeterPhotoAuth } from "@/lib/meter-photo-client";
 
 type RoomRow = {
   id: string;
@@ -93,6 +95,51 @@ export default function MetersPage() {
   const [electricityMax, setElectricityMax] = useState(9999);
   const [waterMax, setWaterMax] = useState(9999);
 
+  // "roomId:utility" → photo for the selected month; `photoMissing` is what the
+  // server refused to save for lack of a photo.
+  const [photos, setPhotos] = useState<Record<string, string | null>>({});
+  const [photoMissing, setPhotoMissing] = useState<Set<string>>(new Set());
+  const photoAuth = useMemo<MeterPhotoAuth>(
+    () => ({ getBearer: async () => (await supabase.auth.getSession()).data.session?.access_token }),
+    [supabase]
+  );
+  useEffect(() => {
+    let cancelled = false;
+    fetchMeterPhotoStatus(photoAuth, selectedMonth)
+      .then((list) => {
+        if (!cancelled) setPhotos(Object.fromEntries(list.map((p) => [`${p.room_id}:${p.utility}`, p.url])));
+      })
+      .catch(() => {
+        if (!cancelled) setPhotos({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [photoAuth, selectedMonth]);
+
+  const renderPhotoButton = (row: MeterRow, utility: "electricity" | "water") => {
+    const key = `${row.room_id}:${utility}`;
+    return (
+      <MeterPhotoButton
+        auth={photoAuth}
+        roomId={row.room_id}
+        utility={utility}
+        readingMonth={row.reading_month}
+        hasPhoto={key in photos}
+        url={photos[key]}
+        highlight={photoMissing.has(key)}
+        onUploaded={(url) => {
+          setPhotos((prev) => ({ ...prev, [key]: url }));
+          setPhotoMissing((prev) => {
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+        }}
+      />
+    );
+  };
+
   const callMetersAction = async (action: string, payload: Record<string, unknown>) => {
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
@@ -106,7 +153,7 @@ export default function MetersPage() {
       body: JSON.stringify({ action, ...payload }),
     });
     const dataJson = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(dataJson?.error ?? "Meter action failed.");
+    if (!response.ok) throw Object.assign(new Error(dataJson?.error ?? "Meter action failed."), { missing: dataJson?.missing });
     return dataJson;
   };
 
@@ -397,9 +444,14 @@ export default function MetersPage() {
     try {
       await callMetersAction("save_all", { payload });
       toast.success("บันทึกค่ามิเตอร์เรียบร้อย");
+      setPhotoMissing(new Set());
       setConfirmOpen(false);
       await mutate();
     } catch (error: any) {
+      setPhotoMissing(
+        new Set(((error?.missing ?? []) as Array<{ room_id: string; utility: string }>).map((m) => `${m.room_id}:${m.utility}`))
+      );
+      setConfirmOpen(false);
       toast.error(error?.message ?? "บันทึกค่ามิเตอร์ไม่สำเร็จ");
     } finally {
       setSaving(false);
@@ -620,6 +672,7 @@ export default function MetersPage() {
                                   }
                                   className={numberInputClass}
                                 />
+                                <div className="mt-1 flex justify-end">{renderPhotoButton(row, "electricity")}</div>
                               </td>
                               <td
                                 className={`${numberCellClass} font-medium ${
@@ -657,6 +710,7 @@ export default function MetersPage() {
                                   }
                                   className={numberInputClass}
                                 />
+                                <div className="mt-1 flex justify-end">{renderPhotoButton(row, "water")}</div>
                               </td>
                               <td
                                 className={`${numberCellClass} font-medium ${

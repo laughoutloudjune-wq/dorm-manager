@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase-admin";
 import { requireLineMeterAccess } from "@/lib/line-admin-auth";
+import { findMissingMeterPhotos, describeMissingPhotos } from "@/lib/meter-photos";
 
 /** Meter readings are physical measurements — never negative, never absurdly large. */
 const toNumber = (value: unknown) => {
@@ -62,6 +63,17 @@ export async function POST(req: Request) {
     }
 
     const supabase = createAdminClient();
+
+    // Every new or changed reading must be backed by a photo of the meter.
+    const photoCheck = await findMissingMeterPhotos(supabase, payload as any[]);
+    if ("error" in photoCheck) return NextResponse.json({ error: photoCheck.error }, { status: 500 });
+    if (photoCheck.missing.length > 0) {
+      return NextResponse.json(
+        { error: describeMissingPhotos(photoCheck.missing), missing: photoCheck.missing },
+        { status: 422 }
+      );
+    }
+
     const { error } = await supabase.from("meter_readings").upsert(payload, {
       onConflict: "room_id,reading_month",
     });
