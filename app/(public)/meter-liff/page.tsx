@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { meterWarning } from "@/lib/meter-anomaly";
 import { MeterPhotoButton } from "@/components/admin/MeterPhotoButton";
 import { fetchMeterPhotoStatus } from "@/lib/meter-photo-client";
 
@@ -466,6 +467,19 @@ export default function MeterLiffPage() {
                                 }}
                               />
                             </div>
+                            {state !== "empty" && (() => {
+                              const w = meterWarning({
+                                kind: u,
+                                previous: prevOf(row, u),
+                                current: valueOf(row, u),
+                                usage,
+                                rollover: false,
+                                canRollover: false,
+                              });
+                              return w ? (
+                                <p className="mt-1 text-xs font-medium text-warning-700" role="status">⚠ {w.message}</p>
+                              ) : null;
+                            })()}
                             {state === "needs_photo" && (
                               <p className="mt-1 text-xs font-medium text-danger-600">ต้องถ่ายรูปมิเตอร์ก่อนบันทึก</p>
                             )}

@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { toNumber, toLocalDateString, formatThaiDateShort, monthStartFromDateString } from "@/lib/format";
 import { useMeterReadingsRawData } from "@/lib/hooks/use-data";
 import { MeterPhotoButton } from "@/components/admin/MeterPhotoButton";
+import { meterWarning } from "@/lib/meter-anomaly";
 import { fetchMeterPhotoStatus, type MeterPhotoAuth } from "@/lib/meter-photo-client";
 
 type RoomRow = {
@@ -116,6 +117,23 @@ export default function MetersPage() {
       cancelled = true;
     };
   }, [photoAuth, selectedMonth]);
+
+  const renderWarning = (row: MeterRow, utility: "electricity" | "water") => {
+    const electric = utility === "electricity";
+    const warning = meterWarning({
+      kind: utility,
+      previous: electric ? row.previous_electricity : row.previous_water,
+      current: electric ? row.current_electricity : row.current_water,
+      usage: electric ? row.electricity_usage : row.water_usage,
+      rollover: row.rollover,
+    });
+    if (!warning) return null;
+    return (
+      <p className="mt-1 max-w-[11rem] text-left text-2xs font-medium leading-snug text-warning-700" role="status">
+        ⚠ {warning.message}
+      </p>
+    );
+  };
 
   const renderPhotoButton = (row: MeterRow, utility: "electricity" | "water") => {
     const key = `${row.room_id}:${utility}`;
@@ -683,6 +701,7 @@ export default function MetersPage() {
                                 } bg-warning-50/5`}
                               >
                                 {row.electricity_usage}
+                                {renderWarning(row, "electricity")}
                               </td>
                               <td className={`${numberCellClass} border-l-2 border-cyan-200/60 bg-cyan-50/25`}>
                                 {row.previous_water}
@@ -723,6 +742,7 @@ export default function MetersPage() {
                                 } bg-cyan-50/5`}
                               >
                                 {row.water_usage}
+                                {renderWarning(row, "water")}
                               </td>
                             </tr>
                             {row.move_in_date && (
