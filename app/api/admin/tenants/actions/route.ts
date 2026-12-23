@@ -321,10 +321,25 @@ export async function POST(req: Request) {
       if (tenantId) {
         const { data } = await auth.supabase
           .from("tenants")
-          .select("id,room_id,move_in_date,full_name")
+          .select("id,room_id,move_in_date,full_name,status")
           .eq("id", tenantId)
           .maybeSingle();
         previousTenant = data ?? null;
+      }
+
+      // Leaving a room goes through the move-out flow (vacate, then settle) so the
+      // deposit, advance rent and final bill are accounted for. The editor used to be
+      // able to flip a tenant to inactive or blank their room with no settlement,
+      // which left 19 past tenants with no record of what happened to their deposit.
+      if (previousTenant?.status === "active") {
+        const wantsInactive = payload.status != null && String(payload.status) !== "active";
+        const wantsNoRoom = "room_id" in payload && !payload.room_id;
+        if (wantsInactive || wantsNoRoom) {
+          return NextResponse.json(
+            { error: "ไม่สามารถย้ายผู้เช่าออกจากหน้าแก้ไขได้ กรุณาใช้เมนูย้ายออก (ปลดล็อกห้อง แล้วสรุปยอด) เพื่อให้มัดจำและค่าใช้จ่ายถูกบันทึกครบ" },
+            { status: 409 }
+          );
+        }
       }
 
       if (roomId) {
@@ -568,6 +583,20 @@ export async function POST(req: Request) {
         .select("id,room_id,status,full_name,security_deposit_amount,advance_rent_amount")
         .eq("id", tenantId)
         .maybeSingle();
+      // A tenant who has been billed or whose deposit/advance was held is part of the
+      // books; deleting the row erases that history. Only a tenant entered by mistake
+      // (nothing billed, nothing held) may be deleted here.
+      const [invCount, creditCount, settleCount] = await Promise.all([
+        auth.supabase.from("invoices").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
+        auth.supabase.from("tenant_credits").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
+        auth.supabase.from("move_out_settlements").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
+      ]);
+      if ((invCount.count ?? 0) > 0 || (creditCount.count ?? 0) > 0 || (settleCount.count ?? 0) > 0) {
+        return NextResponse.json(
+          { error: "ลบผู้เช่านี้ไม่ได้ เพราะมีใบแจ้งหนี้หรือยอดมัดจำ/เครดิตบันทึกไว้แล้ว ให้ใช้เมนูย้ายออกแทน" },
+          { status: 409 }
+        );
+      }
       const { error } = await auth.supabase.from("tenants").delete().eq("id", tenantId);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       await recordMoneyEvent(auth.supabase, {
