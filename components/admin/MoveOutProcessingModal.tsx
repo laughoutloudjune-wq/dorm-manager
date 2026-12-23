@@ -26,7 +26,8 @@ type MoveOutProcessingModalProps = {
   isOpen: boolean;
   onClose: () => void;
   tenantId: string | null;
-  onSuccess?: () => void;
+  /** `settled` is set after a final settlement that leaves a refund to pay out. */
+  onSuccess?: (settled?: { tenantId: string; tenantName: string; refundDue: number }) => void;
 };
 
 export function MoveOutProcessingModal({
@@ -386,7 +387,14 @@ export function MoveOutProcessingModal({
         },
       });
       toast.success("บันทึกการย้ายออกเรียบร้อย");
-      if (onSuccess) onSuccess();
+      const refundDue = Number(settlementPlan?.refundDue ?? 0);
+      if (onSuccess) {
+        onSuccess(
+          refundDue > 0 && tenantId
+            ? { tenantId, tenantName: form.full_name || "ผู้เช่า", refundDue }
+            : undefined
+        );
+      }
       onClose();
     } catch (error: any) {
       toast.error(error?.message ?? "ยืนยันการย้ายออกไม่สำเร็จ");

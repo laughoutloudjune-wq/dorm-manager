@@ -10,6 +10,7 @@ import { usePermissions } from "@/lib/use-permissions";
 import { AlertTriangle, Building2, CalendarDays, CheckCircle2, ChevronRight, Clock, LogOut, Plus, RefreshCw, Smartphone, XCircle } from "lucide-react";
 import { MoveOutProcessingModal } from "@/components/admin/MoveOutProcessingModal";
 import { AddManualMoveOutModal } from "@/components/admin/AddManualMoveOutModal";
+import { RecordPayoutModal } from "@/components/admin/refunds/RefundModals";
 
 type RequestRow = {
   id: string;
@@ -105,6 +106,8 @@ export default function MoveOutsPage() {
   const supabase = useMemo(() => createClient(), []);
   const { can, loading: permLoading } = usePermissions();
   const canView = can("tenant.view");
+  const canRecordRefund = can("refund.record");
+  const [payTarget, setPayTarget] = useState<{ tenantId: string; tenantName: string | null; outstanding: number } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [requests, setRequests] = useState<RequestRow[]>([]);
@@ -263,6 +266,7 @@ export default function MoveOutsPage() {
         room: p.room_number ?? "-",
         building: p.building ?? "—",
         actual_move_out_date: p.move_out_date,
+        refund_outstanding: Math.max(0, (p.refund_due ?? 0) - p.refund_paid),
         has_settlement: p.settled_at != null,
         refund,
       };
@@ -553,6 +557,16 @@ export default function MoveOutsPage() {
                           )}
                         </td>
                         <td className="flex items-center gap-1 px-5 py-3.5">
+                          {row.status === "completed" && canRecordRefund && row.refund?.tone === "owed" && (
+                            <button
+                              onClick={() =>
+                                setPayTarget({ tenantId: row.tenant_id, tenantName: row.tenant_name, outstanding: row.refund_outstanding })
+                              }
+                              className={buttonClasses({ variant: "success", size: "sm" })}
+                            >
+                              บันทึกคืนเงิน
+                            </button>
+                          )}
                           {row.status === "completed" && row.has_settlement !== false && (
                             <Link
                               href={`/move-outs/summary?tenant=${encodeURIComponent(row.tenant_id)}`}
@@ -583,9 +597,28 @@ export default function MoveOutsPage() {
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           tenantId={selectedTenantId}
-          onSuccess={load}
+          onSuccess={(settled) => {
+            void load();
+            // A settlement that leaves money to give back goes straight to
+            // recording that payment (the user can still close it and do it later
+            // from the moved-out tab).
+            if (settled && canRecordRefund) {
+              setActiveTab("past");
+              setPayTarget({ tenantId: settled.tenantId, tenantName: settled.tenantName, outstanding: settled.refundDue });
+            }
+          }}
         />
       )}
+
+      <RecordPayoutModal
+        target={payTarget}
+        onClose={() => setPayTarget(null)}
+        onDone={() => {
+          setPayTarget(null);
+          toast.success("บันทึกการจ่ายเงินคืนแล้ว");
+          void load();
+        }}
+      />
 
       {isManualModalOpen && (
         <AddManualMoveOutModal
