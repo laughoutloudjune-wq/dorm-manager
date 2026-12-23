@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Camera, Check, Loader2 } from "lucide-react";
+import { Camera, Check, Image as ImageIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   uploadMeterPhoto,
@@ -27,6 +27,7 @@ export function MeterPhotoButton({
   onUploaded,
   label,
   large,
+  compact,
 }: {
   auth: MeterPhotoAuth;
   roomId: string;
@@ -40,6 +41,8 @@ export function MeterPhotoButton({
   label?: string;
   /** Full-width touch-sized button (LINE meter app). */
   large?: boolean;
+  /** Icon-only, same height as a table input, so it can sit beside the reading box. */
+  compact?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -65,7 +68,7 @@ export function MeterPhotoButton({
     : "border-slate-300 bg-white text-slate-600";
 
   return (
-    <span className={large ? "flex w-full items-center gap-2" : "inline-flex items-center gap-1"}>
+    <span className={large ? "flex w-full items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
       <input
         ref={inputRef}
         type="file"
@@ -79,7 +82,7 @@ export function MeterPhotoButton({
         disabled={busy}
         onClick={() => inputRef.current?.click()}
         aria-label={hasPhoto ? "ถ่ายรูปมิเตอร์ใหม่" : "ถ่ายรูปมิเตอร์"}
-        className={`${large ? "flex h-11 flex-1 justify-center gap-2 text-sm" : "inline-flex h-8 gap-1 text-xs"} items-center rounded-control border px-2 font-medium ${tone} disabled:opacity-60`}
+        className={`${large ? "flex h-11 flex-1 justify-center gap-2 text-sm" : compact ? "inline-flex h-[34px] w-[34px] justify-center" : "inline-flex h-8 gap-1 text-xs"} items-center rounded-control border px-2 font-medium ${tone} disabled:opacity-60`}
       >
         {busy ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -88,9 +91,21 @@ export function MeterPhotoButton({
         ) : (
           <Camera className="h-3.5 w-3.5" />
         )}
-        {large ? (busy ? "กำลังอัปโหลด..." : hasPhoto ? "มีรูปแล้ว · ถ่ายใหม่" : "ถ่ายรูปมิเตอร์") : label}
+        {compact ? null : large ? (busy ? "กำลังอัปโหลด..." : hasPhoto ? "มีรูปแล้ว · ถ่ายใหม่" : "ถ่ายรูปมิเตอร์") : label}
       </button>
-      {hasPhoto && url && (
+      {hasPhoto && url && compact && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="ดูรูปมิเตอร์"
+          title="ดูรูป"
+          className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-control border border-slate-200 text-primary-600 hover:bg-slate-50"
+        >
+          <ImageIcon className="h-3.5 w-3.5" />
+        </a>
+      )}
+      {hasPhoto && url && !compact && (
         <a href={url} target="_blank" rel="noreferrer" className={large ? "shrink-0 px-2 text-sm text-primary-600 underline" : "text-2xs text-primary-600 underline"}>
           ดูรูป
         </a>

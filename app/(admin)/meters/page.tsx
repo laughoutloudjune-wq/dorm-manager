@@ -121,6 +121,7 @@ export default function MetersPage() {
     const key = `${row.room_id}:${utility}`;
     return (
       <MeterPhotoButton
+        compact
         auth={photoAuth}
         roomId={row.room_id}
         utility={utility}
@@ -647,6 +648,7 @@ export default function MetersPage() {
                                 {row.previous_electricity}
                               </td>
                               <td className={`${numberCellClass} bg-warning-50/10`}>
+                                <div className="flex items-center justify-end gap-1.5">
                                 <input
                                   type="number"
                                   value={row.current_electricity}
@@ -672,7 +674,8 @@ export default function MetersPage() {
                                   }
                                   className={numberInputClass}
                                 />
-                                <div className="mt-1 flex justify-end">{renderPhotoButton(row, "electricity")}</div>
+                                {renderPhotoButton(row, "electricity")}
+                                </div>
                               </td>
                               <td
                                 className={`${numberCellClass} font-medium ${
@@ -685,6 +688,7 @@ export default function MetersPage() {
                                 {row.previous_water}
                               </td>
                               <td className={`${numberCellClass} bg-cyan-50/10`}>
+                                <div className="flex items-center justify-end gap-1.5">
                                 <input
                                   type="number"
                                   value={row.current_water}
@@ -710,7 +714,8 @@ export default function MetersPage() {
                                   }
                                   className={numberInputClass}
                                 />
-                                <div className="mt-1 flex justify-end">{renderPhotoButton(row, "water")}</div>
+                                {renderPhotoButton(row, "water")}
+                                </div>
                               </td>
                               <td
                                 className={`${numberCellClass} font-medium ${
