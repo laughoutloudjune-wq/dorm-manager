@@ -9,7 +9,7 @@ import { buildRefundPayoutPayload, explainRefundError, tenantRefundForSettlement
  *   list_settlements       credits.view      read-only: settlements with tenant, room, refund due/paid, live payouts
  *   record_refund_payout   refund.record     record_refund_payout    (money actually sent to a tenant)
  *   void_refund_payout     refund.record     void_refund_payout      (reason required)
- *   void_settlement        settlement.void   void_move_out_settlement (reason required)
+ *   void_settlement        settlement.void   void_move_out_settlement_prorated (reason required)
  *
  * Every write is ONE SQL function call: atomic, idempotent where it records money, audited in money_events.
  * The server never trusts the client for amounts owed; the database caps a payout at the refund still due.
@@ -102,7 +102,8 @@ export async function POST(req: Request) {
       fn = "void_refund_payout";
       payload = { payout_id: String(body?.payoutId ?? ""), reason: String(body?.reason ?? ""), actor };
     } else {
-      fn = "void_move_out_settlement";
+      // Also puts back any draft rent the settlement cut to the days stayed.
+      fn = "void_move_out_settlement_prorated";
       payload = { settlement_id: String(body?.settlementId ?? ""), reason: String(body?.reason ?? ""), actor };
     }
 

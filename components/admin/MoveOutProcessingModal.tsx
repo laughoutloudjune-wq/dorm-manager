@@ -17,6 +17,7 @@ import { planMoveOutSettlement } from "@/lib/money/settlement";
 import {
   buildMoveOutPlanInput,
   computeMoveOutRentPeriod,
+  prorateOpenDrafts,
   resolveHeldCredit,
 } from "@/lib/money/move-out-settlement-input";
 import { forfeitReasonMissing, type ForfeitState } from "./MoveOutSettlementBreakdown";
@@ -405,6 +406,7 @@ export function MoveOutProcessingModal({
         forfeitAmount: forfeitDeposit ? forfeit.amount : 0,
         forfeitReason: forfeitDeposit ? forfeit.reason : null,
         idempotencyKey: idempotencyKeyRef.current,
+        useProrate,
         moveOutDate,
       });
       const summary = result?.summary ?? {};
@@ -434,8 +436,8 @@ export function MoveOutProcessingModal({
 
   // ── Settlement preview: the same planner + inputs the server uses ─────────
   const lastBilledEndYmd = (() => {
-    // Same rule as the server: the latest NON-draft invoice ends the billed period.
-    const lastBilled = (data?.invoiceHistory ?? []).find((inv: any) => inv.status !== "draft");
+    // Same rule as the server: the latest non-cancelled invoice (a draft included) ends the billed period.
+    const lastBilled = (data?.invoiceHistory ?? []).find((inv: any) => inv.status !== "cancelled");
     return lastBilled?.end_date ? String(lastBilled.end_date).slice(0, 10) : null;
   })();
   const roomPrice = Array.isArray(data?.tenant?.rooms)
@@ -464,6 +466,12 @@ export function MoveOutProcessingModal({
   const effectivePrevElec = form.manual_prev_electricity ?? data?.prevElec ?? 0;
   const effectivePrevWater = form.manual_prev_water ?? data?.prevWater ?? 0;
 
+  // Draft rent is cut to the days stayed, by the same function the server uses.
+  const openInvoices = useMemo(
+    () => prorateOpenDrafts<any>(data?.unpaidInvoices ?? [], moveOutYmd, roomPrice, useProrate).openInvoices,
+    [data?.unpaidInvoices, moveOutYmd, roomPrice, useProrate]
+  );
+
   const settlementPlan = useMemo(() => {
     if (!data) return null;
     return planMoveOutSettlement(
@@ -477,14 +485,14 @@ export function MoveOutProcessingModal({
         waterRate: toNumber(data.rates?.water_rate),
         feeLines: moveOutFeeLines.map((l) => ({ label: l.label, amount: toNumber(l.amount) })),
         lateFeeLines: billedLateFeeLines,
-        openInvoices: data.unpaidInvoices ?? [],
+        openInvoices,
         held,
         forfeitAmount,
         forfeitReason: forfeit.reason,
       })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, rentPeriod, effectivePrevElec, effectivePrevWater, form.final_electricity_reading, form.final_water_reading, moveOutFeeLines, lateFeeItems, lateFeeVoids, held, forfeitAmount, forfeit.reason]);
+  }, [data, openInvoices, rentPeriod, effectivePrevElec, effectivePrevWater, form.final_electricity_reading, form.final_water_reading, moveOutFeeLines, lateFeeItems, lateFeeVoids, held, forfeitAmount, forfeit.reason]);
 
   const abandonPlan = useMemo(() => {
     if (!data) return null;
@@ -498,14 +506,14 @@ export function MoveOutProcessingModal({
         electricityRate: 0,
         waterRate: 0,
         feeLines: [],
-        openInvoices: data.unpaidInvoices ?? [],
+        openInvoices,
         held,
         forfeitAmount,
         forfeitReason: forfeit.reason,
         debtOnly: true,
       })
     );
-  }, [data, rentPeriod, held, forfeitAmount, forfeit.reason]);
+  }, [data, openInvoices, rentPeriod, held, forfeitAmount, forfeit.reason]);
 
   if (!isOpen) return null;
 
@@ -588,12 +596,9 @@ export function MoveOutProcessingModal({
             autoPrevElectricity={prevElec}
             autoPrevWater={prevWater}
             tenantInvoiceHistory={data.invoiceHistory}
-            outstandingMoveOutInvoices={data.unpaidInvoices}
+            outstandingMoveOutInvoices={openInvoices}
             unpaidInvoicesSubtotal={
-              data.unpaidInvoices?.reduce(
-                (sum: number, inv: any) => sum + getInvoiceOwnOutstanding(inv),
-                0
-              ) || 0
+              openInvoices.reduce((sum: number, inv: any) => sum + getInvoiceOwnOutstanding(inv), 0)
             }
             latestBilledEndYmd={latestBilledEndYmd}
             tailDaysAfterBilledPeriod={tailDaysAfterBilledPeriod}

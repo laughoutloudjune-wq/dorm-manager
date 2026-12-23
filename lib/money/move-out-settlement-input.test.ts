@@ -5,6 +5,7 @@ import {
   buildMoveOutPlanInput,
   computeMoveOutRentPeriod,
   finalInvoiceCharges,
+  prorateOpenDrafts,
   resolveHeldCredit,
 } from "./move-out-settlement-input";
 import { planMoveOutSettlement } from "./settlement";
@@ -261,5 +262,46 @@ describe("late fees on the final invoice", () => {
     });
     expect("late_fees" in p).toBe(false);
     expect(p.charges?.lateFeeItems).toBe(0);
+  });
+});
+
+describe("draft bill at move-out", () => {
+  const draft = {
+    id: "nov", start_date: "2026-11-01", end_date: "2026-11-30", status: "draft",
+    rent_amount: 2900, total_amount: 4362, paid_amount: 0, carry_forward_amount: 0,
+  };
+
+  it("cuts rent to the days stayed and leaves utilities alone", () => {
+    const { openInvoices, cuts } = prorateOpenDrafts([draft], "2026-11-24", 2900, true);
+    expect(cuts).toEqual([{ invoiceId: "nov", days: 24, rentBefore: 2900, rentAfter: 2304, totalBefore: 4362, totalAfter: 3766 }]);
+    expect(openInvoices[0]).toMatchObject({ rent_amount: 2304, total_amount: 3766 });
+  });
+
+  it("leaves a bill alone when the tenant stayed to the end, it was sent, or pro-rating is off", () => {
+    expect(prorateOpenDrafts([draft], "2026-11-30", 2900, true).cuts).toEqual([]);
+    expect(prorateOpenDrafts([draft], "2026-12-02", 2900, true).cuts).toEqual([]);
+    expect(prorateOpenDrafts([{ ...draft, status: "pending" }], "2026-11-24", 2900, true).cuts).toEqual([]);
+    expect(prorateOpenDrafts([draft], "2026-11-24", 2900, false).cuts).toEqual([]);
+  });
+
+  it("never raises rent above the bill and never cuts more than is still owed", () => {
+    expect(prorateOpenDrafts([{ ...draft, end_date: "2026-12-31", rent_amount: 1000 }], "2026-12-30", 2900, true).cuts).toEqual([]);
+    const [cut] = prorateOpenDrafts([{ ...draft, paid_amount: 4000 }], "2026-11-24", 2900, true).cuts;
+    expect(cut.totalAfter).toBe(4000);
+  });
+
+  it("does not charge the same month again on the final bill", () => {
+    const period = computeMoveOutRentPeriod({
+      lastBilledEndDate: "2026-11-30", moveOutDate: "2026-11-24", billingDay: 25, monthlyRent: 2900, useProrate: true,
+    });
+    expect(period.fullMonthRent + period.proratedRent).toBe(0);
+    expect(period.startDate).toBe("2026-11-24");
+  });
+
+  it("charges only the days after the draft's period", () => {
+    const period = computeMoveOutRentPeriod({
+      lastBilledEndDate: "2026-11-30", moveOutDate: "2026-12-02", billingDay: 25, monthlyRent: 2100, useProrate: true,
+    });
+    expect(period.fullMonthRent + period.proratedRent).toBe(140);
   });
 });

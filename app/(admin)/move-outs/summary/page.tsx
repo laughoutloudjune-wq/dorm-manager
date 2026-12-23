@@ -141,7 +141,6 @@ export default function MoveOutSummaryPage() {
     const waterUnits = units(inv?.water_reading_end, inv?.water_reading_start);
     const debts: any[] = Array.isArray(plan.debtPayments) ? plan.debtPayments : [];
     const periodOf = (id: string) => data.debtInvoices.find((d) => d.id === id);
-    const voidedLate: any[] = Array.isArray(plan?.lateFees?.voided) ? plan.lateFees.voided : [];
     const refundDue = num(plan.refundDue);
     const stillOwed = num(plan.balanceStillOwed);
     const paidOut = data.payouts.reduce((s, p) => s + num(p.amount), 0);
@@ -244,11 +243,6 @@ export default function MoveOutSummaryPage() {
           </div>
           {num(plan.finalBillPaidFromCredit) > 0 && (
             <Row label="ยอดคงเหลือบนบิลหลังหักเครดิต" value={baht(num(plan.finalBillTotal) - num(plan.finalBillPaidFromCredit))} />
-          )}
-          {voidedLate.length > 0 && (
-            <div className="ms-note">
-              ค่าปรับที่ยกเว้น: {voidedLate.map((v) => `${baht(v.amount)} (${v.reason ?? "-"})`).join(", ")}
-            </div>
           )}
         </div>
 

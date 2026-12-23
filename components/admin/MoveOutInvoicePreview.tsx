@@ -25,9 +25,8 @@ type Props = {
   moveOutDate: string;
   /** Start of the final invoice period (end of the last billed period). */
   rentStartDate: string;
-  /** Unbilled late fees on older invoices, with the admin's void choices. */
+  /** Unbilled late fees on older invoices. Cancelled ones are not in the plan and are not printed. */
   lateFeeItems: LateFeeItem[];
-  lateFeeVoids: Record<string, { voided: boolean; reason: string }>;
   /** Older unpaid invoices, to show where each debt comes from. */
   invoiceInfoById: Map<string, { period: string; total: number; paid: number }>;
 };
@@ -77,7 +76,6 @@ function Doc({
   moveOutDate,
   rentStartDate,
   lateFeeItems,
-  lateFeeVoids,
   invoiceInfoById,
   config,
 }: Props & { plan: MoveOutSettlementPlan; config: PrintConfig }) {
@@ -91,7 +89,6 @@ function Doc({
   const docNo = `MO-${roomNumber || "-"}-${String(moveOutDate).replaceAll("-", "").slice(2)}`;
   const monthlyRent = fullMonths > 0 ? plan.fullMonthRent / fullMonths : 0;
   const lateById = new Map(lateFeeItems.map((i) => [i.invoiceId, i]));
-  const voidedLate = lateFeeItems.filter((i) => lateFeeVoids[i.invoiceId]?.voided);
   const addMonths = (ymd: string, n: number) => {
     const [y, m, d] = String(ymd).slice(0, 10).split("-").map(Number);
     const dt = new Date(y, (m || 1) - 1 + n, d || 1);
@@ -234,15 +231,6 @@ function Doc({
                 </tr>
               );
             })}
-            {voidedLate.map((v) => (
-              <tr key={`void-${v.invoiceId}`} className={rowCls}>
-                <td className={`${cell} text-slate-500`} colSpan={3}>
-                  ยกเว้นค่าปรับล่าช้า บิลงวด {v.periodStart} ({formatMoney(v.amount)} บาท)
-                  <div className="text-xs">เหตุผล: {lateFeeVoids[v.invoiceId]?.reason || "-"}</div>
-                </td>
-                <td className={`${cell} text-right text-slate-500`}>ยกเว้น</td>
-              </tr>
-            ))}
             <tr className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-900">
               <td className={`${cell} text-right`} colSpan={3}>รวมบิลงวดสุดท้าย</td>
               <td className={`${cell} text-right`}>{formatMoney(plan.finalBillTotal)}</td>

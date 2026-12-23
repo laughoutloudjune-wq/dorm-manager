@@ -208,6 +208,14 @@ Two decoupled steps, not one:
    rather than reading it off the tenant row, precisely because step 1 may have already
    started clearing tenant state.
 
+**The unsent monthly bill at settlement** (migration `20261223071130`). A `draft` bill is counted as
+debt, so it also ends the billed period: the final invoice starts after it (never
+`.neq("status", "draft")` when looking for the last billed end date, which charged that month twice).
+If the draft runs past the move-out date its rent is cut to `dailyRentRate` x days stayed
+(`prorateOpenDrafts`; the database applies the same rule in `final_settle_move_out_prorated` and
+refuses a disagreeing request). Undo through `void_move_out_settlement_prorated`, which puts the
+draft back. A PAID bill with no frozen `locked_late_fee_amount` carries no late fee at move-out.
+
 The self-service room "takeover" flow (a stranger claiming an occupied room via LINE
 registration) is only permitted when the current active tenant already has a `move_out_date`
 set — enforced server-side in `app/api/register/route.ts` and `app/api/register/takeover/route.ts`.

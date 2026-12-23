@@ -10,6 +10,7 @@ import {
   buildFinalSettlementRpcPayload,
   buildMoveOutPlanInput,
   computeMoveOutRentPeriod,
+  prorateOpenDrafts,
   moveOutLateFeeLabel,
   deriveFrozenLateFeeDays,
   type MoveOutLateFees,
@@ -65,8 +66,9 @@ const calculateTransferRentProration = (
 
 // ── Move-out settlement helpers (final_move_out + abandon_room) ─────────────
 // Both actions plan with lib/money/settlement.ts and write through the one
-// atomic, idempotent database function public.final_settle_move_out
-// (migration 20261002000600). Nothing here writes to the database directly.
+// atomic, idempotent database function public.final_settle_move_out_prorated,
+// which cuts draft rent to the days stayed and then runs final_settle_move_out
+// (migrations 20261002000600, 20261223071130). Nothing here writes to the database directly.
 
 type SettlementContext = {
   held: HeldCredit;
@@ -97,13 +99,14 @@ async function loadSettlementContext(
       .from("invoices")
       .select("end_date")
       .eq("tenant_id", tenantId)
-      .neq("status", "draft")
+      // A draft already bills its period and is counted as debt below, so it ends the billed period too.
+      .neq("status", "cancelled")
       .order("start_date", { ascending: false })
       .limit(1)
       .maybeSingle(),
     supabase
       .from("invoices")
-      .select("id,start_date,status,total_amount,paid_amount,carry_forward_amount")
+      .select("id,start_date,end_date,status,rent_amount,total_amount,paid_amount,carry_forward_amount")
       .eq("tenant_id", tenantId)
       .in("status", [...MOVE_OUT_DEBT_STATUSES]),
     supabase.from("tenant_credits").select("bucket,amount").eq("tenant_id", tenantId),
@@ -1057,6 +1060,7 @@ export async function POST(req: Request) {
         monthlyRent: ctx.monthlyRent,
         useProrate: payload?.useProrate !== false,
       });
+      const drafts = prorateOpenDrafts(ctx.openInvoices, moveOutDate, ctx.monthlyRent, payload?.useProrate !== false);
       const plan = planMoveOutSettlement(
         buildMoveOutPlanInput({
           period,
@@ -1071,7 +1075,7 @@ export async function POST(req: Request) {
             label: String(l?.label ?? ""),
             amount: toNumber(l?.amount),
           })),
-          openInvoices: ctx.openInvoices,
+          openInvoices: drafts.openInvoices,
           held: ctx.held,
           forfeitAmount: forfeit.amount,
           forfeitReason: forfeit.reason,
@@ -1093,7 +1097,8 @@ export async function POST(req: Request) {
         paidAt,
         plan,
         period,
-        openInvoices: ctx.openInvoices,
+        openInvoices: drafts.openInvoices,
+        draftRentCuts: drafts.cuts,
         source: "credit",
         lateFees: { billed: lateBilled, voided: lateVoided },
         finalInvoice: {
@@ -1112,7 +1117,7 @@ export async function POST(req: Request) {
         },
       });
 
-      const { data: rpcResult, error: rpcError } = await auth.supabase.rpc("final_settle_move_out", { p });
+      const { data: rpcResult, error: rpcError } = await auth.supabase.rpc("final_settle_move_out_prorated", { p });
       if (rpcError) return settlementRpcError(rpcError.message);
       return NextResponse.json({
         success: true,
@@ -1227,6 +1232,7 @@ export async function POST(req: Request) {
         monthlyRent: 0,
         useProrate: false,
       });
+      const drafts = prorateOpenDrafts(ctx.openInvoices, moveOutDate, ctx.monthlyRent, body?.useProrate !== false);
       const plan = planMoveOutSettlement(
         buildMoveOutPlanInput({
           period,
@@ -1237,7 +1243,7 @@ export async function POST(req: Request) {
           electricityRate: 0,
           waterRate: 0,
           feeLines: [],
-          openInvoices: ctx.openInvoices,
+          openInvoices: drafts.openInvoices,
           held: ctx.held,
           forfeitAmount: forfeit.amount,
           forfeitReason: forfeit.reason,
@@ -1257,11 +1263,12 @@ export async function POST(req: Request) {
         paidAt: new Date().toISOString(),
         plan,
         period,
-        openInvoices: ctx.openInvoices,
+        openInvoices: drafts.openInvoices,
+        draftRentCuts: drafts.cuts,
         source: "abandon_room",
         finalInvoice: null,
       });
-      const { data: rpcResult, error: rpcError } = await auth.supabase.rpc("final_settle_move_out", { p });
+      const { data: rpcResult, error: rpcError } = await auth.supabase.rpc("final_settle_move_out_prorated", { p });
       if (rpcError) return settlementRpcError(rpcError.message);
       return NextResponse.json(
         abandonResponse((rpcResult as any)?.settlement ?? plan, Boolean((rpcResult as any)?.replayed))

@@ -469,6 +469,11 @@ function Step1RequestReview({
                 <span className="text-sm text-slate-600">
                   {String(inv.start_date ?? "").slice(0, 10)} → {String(inv.end_date ?? "").slice(0, 10)}
                   <span className="ml-1.5 rounded-md bg-warning-100 px-1.5 py-0.5 text-warning-700 font-medium">{inv.status}</span>
+                  {(inv as { prorated_days?: number }).prorated_days != null && (
+                    <span className="mt-0.5 block text-xs text-warning-700">
+                      ค่าเช่าคิดตามวันที่อยู่ {(inv as { prorated_days?: number }).prorated_days} วัน
+                    </span>
+                  )}
                 </span>
                 <span className="text-base font-bold text-warning-900">฿{formatMoney(getInvoiceOwnOutstanding(inv))}</span>
               </Link>
@@ -1019,7 +1024,6 @@ function Step3FinancialSummary({
         periodLabelById={periodLabelById}
         rentStartDate={rentPeriod.startDate}
         lateFeeItems={lateFees.items}
-        lateFeeVoids={lateFees.voids}
         invoiceInfoById={
           new Map(
             outstandingMoveOutInvoices.map((inv: any) => [
@@ -1245,7 +1249,6 @@ function Step4Confirm({
         periodLabelById={periodLabelById}
         rentStartDate={rentPeriod.startDate}
         lateFeeItems={lateFees.items}
-        lateFeeVoids={lateFees.voids}
         invoiceInfoById={
           new Map(
             outstandingMoveOutInvoices.map((inv: any) => [

@@ -4,8 +4,10 @@
  * (the atomic write). Pure — no database — so the admin preview and the API
  * route build the plan from exactly the same rules.
  *
- *  - rent period: whole billing months since the last non-draft invoice, plus
- *    the trailing days at `dailyRentRate` (the one canonical daily rate)
+ *  - rent period: whole billing months since the last non-cancelled invoice (an
+ *    unsent draft included, because it is already counted as debt), plus the
+ *    trailing days at `dailyRentRate` (the one canonical daily rate)
+ *  - a draft bill that runs past the move-out date is cut to the days stayed
  *  - utilities: previous reading = the latest `meter_readings` row (read by the
  *    caller; this module never writes it), current reading = the move-out reading
  *  - held credit: the `tenant_credits` ledger per bucket once it has rows,
@@ -104,7 +106,8 @@ export function computeMoveOutRentPeriod(args: {
   const monthlyRent = num(args.monthlyRent);
   const dailyRate = dailyRentRate(monthlyRent);
   return {
-    startDate: ymd(start),
+    // A draft already bills past the move-out date: the final invoice must not start after it ends.
+    startDate: ymd(start > moveOut ? moveOut : start),
     fullMonths,
     prorateDays,
     dailyRate,
@@ -116,11 +119,59 @@ export function computeMoveOutRentPeriod(args: {
 export type OpenInvoiceRow = {
   id: string;
   start_date?: string | null;
+  end_date?: string | null;
+  rent_amount?: number | null;
   status?: string | null;
   total_amount: number | null;
   paid_amount: number | null;
   carry_forward_amount?: number | null;
 };
+
+export type DraftRentCut = {
+  invoiceId: string;
+  /** Days of the bill's period the tenant stayed. */
+  days: number;
+  rentBefore: number;
+  rentAfter: number;
+  totalBefore: number;
+  totalAfter: number;
+};
+
+/**
+ * An unsent (draft) monthly bill charges its whole period. When the tenant leaves
+ * before the period ends, rent is cut to `dailyRentRate(monthlyRent)` per day
+ * from the bill's start to the move-out date, never more than the bill's own rent
+ * or what is still owed on it. Only rent changes; utilities and fees stay, and
+ * sent bills are never touched. final_settle_move_out_prorated applies the same
+ * rule in the database and refuses a request that disagrees.
+ */
+export function prorateOpenDrafts<T extends OpenInvoiceRow>(
+  openInvoices: T[],
+  moveOutDate: string,
+  monthlyRent: number,
+  useProrate: boolean,
+): { openInvoices: T[]; cuts: DraftRentCut[] } {
+  const cuts: DraftRentCut[] = [];
+  const daily = dailyRentRate(num(monthlyRent));
+  if (!useProrate || !(daily > 0) || !moveOutDate) return { openInvoices, cuts };
+  const moveOut = String(moveOutDate).slice(0, 10);
+  const rows = openInvoices.map((inv) => {
+    const start = String(inv.start_date ?? "").slice(0, 10);
+    const end = String(inv.end_date ?? "").slice(0, 10);
+    if (inv.status !== "draft" || !start || !end || end <= moveOut) return inv;
+    const days = Math.max(0, Math.round((parseYmd(moveOut).getTime() - parseYmd(start).getTime()) / 86400000) + 1);
+    const rentBefore = num(inv.rent_amount);
+    const totalBefore = num(inv.total_amount);
+    const owed = Math.max(0, totalBefore - Math.max(0, num(inv.carry_forward_amount)) - num(inv.paid_amount));
+    const cut = Math.round(Math.min(rentBefore - Math.min(rentBefore, daily * days), owed) * 100) / 100;
+    if (!(cut > 0)) return inv;
+    const rentAfter = Math.round((rentBefore - cut) * 100) / 100;
+    const totalAfter = Math.round((totalBefore - cut) * 100) / 100;
+    cuts.push({ invoiceId: String(inv.id), days, rentBefore, rentAfter, totalBefore, totalAfter });
+    return { ...inv, rent_amount: rentAfter, total_amount: totalAfter, prorated_days: days };
+  });
+  return { openInvoices: rows, cuts };
+}
 
 export type MoveOutFeeLineInput = { label: string; amount: number; reason?: string };
 
@@ -264,6 +315,8 @@ export type BuildRpcArgs = {
   source: "credit" | "abandon_room";
   /** Late fees from older invoices: billed ones are on the final invoice, voided ones are removed. */
   lateFees?: MoveOutLateFees;
+  /** Draft bills whose rent is cut to the days stayed (openInvoices already carries the cut figures). */
+  draftRentCuts?: DraftRentCut[];
   /** null = no final invoice (abandon_room). */
   finalInvoice: null | {
     id: string;
@@ -355,6 +408,11 @@ export function buildFinalSettlementRpcPayload(args: BuildRpcArgs) {
     debts,
     invoice,
     charges,
+    draft_rent: (args.draftRentCuts ?? []).map((c) => ({
+      invoice_id: c.invoiceId,
+      rent_after: c.rentAfter,
+      total_before: c.totalBefore,
+    })),
     // Only meaningful with a final invoice; abandon_room sends nothing.
     ...(args.finalInvoice && args.lateFees
       ? {
