@@ -132,7 +132,15 @@ export default function MeterLiffPage() {
       await postJson("/api/admin-liff/meters/actions", {
         accessToken,
         action: "save_all",
-        rows,
+        // Only what was changed on this page; everything else stays as stored, so saving
+        // here cannot overwrite numbers someone else entered from another page.
+        rows: rows
+          .map((row) => ({
+            ...row,
+            electricity_changed: row.current_electricity !== (originals[`${row.room_id}:electricity`] ?? 0),
+            water_changed: row.current_water !== (originals[`${row.room_id}:water`] ?? 0),
+          }))
+          .filter((row) => row.electricity_changed || row.water_changed),
       });
       setPhotoMissing(new Set());
       setMessage("บันทึกมิเตอร์สำเร็จ");

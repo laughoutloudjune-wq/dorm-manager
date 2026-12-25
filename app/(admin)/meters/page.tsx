@@ -72,6 +72,7 @@ type MeterReadingDb = {
   current_reading: number | null;
   usage: number | null;
   previous_source: "move_in" | "prev_month" | null;
+  rollover?: boolean | null;
 };
 
 
@@ -195,6 +196,8 @@ export default function MetersPage() {
   };
 
   const calcUsage = (previous: number, current: number, maxValue: number, rollover: boolean) => {
+    // 0 means "not entered yet": no usage, and never a wrapped one.
+    if (!(current > 0)) return 0;
     if (!rollover) return current - previous;
     if (current >= previous) return current - previous;
     const safeMax = Math.max(maxValue, previous, current);
@@ -331,12 +334,9 @@ export default function MetersPage() {
       const currentElec = current?.current_electricity ?? 0;
       const currentWater = current?.current_water ?? current?.current_reading ?? 0;
 
-      const inferredRollover =
-        current != null &&
-        (toNumber(currentElec) < toNumber(previousElec) ||
-          toNumber(currentWater) < toNumber(previousWater)) &&
-        toNumber(current?.electricity_usage ?? 0) >= 0 &&
-        toNumber(current?.water_usage ?? 0) >= 0;
+      // Ticked by a person and stored; never guessed from the numbers. A blank saved as 0
+      // is lower than last month, and guessing used to tick this box by itself.
+      const inferredRollover = current?.rollover === true;
 
       const electricityUsage = calcUsage(
         toNumber(previousElec),
@@ -389,6 +389,8 @@ export default function MetersPage() {
       for (const r of list) {
         stored[`${r.room_id}:electricity`] = r.current_electricity;
         stored[`${r.room_id}:water`] = r.current_water;
+        stored[`${r.room_id}:rollover`] = r.rollover ? 1 : 0;
+        stored[`${r.room_id}:source`] = r.previous_source === "move_in" ? 1 : 0;
       }
     }
     setSavedValues(stored);
@@ -473,9 +475,26 @@ export default function MetersPage() {
 
   const saveAll = async () => {
     setSaving(true);
+    // Send only what this person actually changed. Rooms and meters left alone stay exactly
+    // as stored, so a page opened earlier cannot overwrite what someone else saved since.
     const payload = Object.values(rows)
       .flat()
-      .map((row) => ({
+      .map((row) => {
+        const rolloverChanged =
+          (savedValues[`${row.room_id}:rollover`] ?? 0) !== (row.rollover ? 1 : 0) ||
+          (savedValues[`${row.room_id}:source`] ?? 0) !== (row.previous_source === "move_in" ? 1 : 0);
+        return {
+          row,
+          electricity_changed:
+            rolloverChanged || (savedValues[`${row.room_id}:electricity`] ?? 0) !== row.current_electricity,
+          water_changed: rolloverChanged || (savedValues[`${row.room_id}:water`] ?? 0) !== row.current_water,
+        };
+      })
+      .filter((x) => x.electricity_changed || x.water_changed)
+      .map(({ row, electricity_changed, water_changed }) => ({
+        electricity_changed,
+        water_changed,
+        rollover: row.rollover,
         room_id: row.room_id,
         reading_month: row.reading_month,
         previous_electricity: row.previous_electricity,

@@ -232,9 +232,28 @@ export async function generateInvoicesForPeriod(
   if (existingError) throw new Error(existingError.message);
 
   const existingRoomIds = new Set((existingInvoices ?? []).map((row: any) => row.room_id));
+  // A room whose meter has no reading this month (or only half of one) must not be
+  // billed: a missing figure counts as zero units, so the tenant would be charged rent
+  // only and the utilities would be lost silently. Zero means "not entered" for meters.
+  // The skipped rooms fall through to the "occupied room without invoice" alert below.
+  const { data: readings } = await supabase
+    .from("meter_readings")
+    .select("room_id,electricity_usage,water_usage,usage,current_electricity,current_water")
+    .eq("reading_month", monthKey)
+    .in("room_id", roomIds.length ? roomIds : ["00000000-0000-0000-0000-000000000000"]);
+  const readingMap = new Map((readings ?? []).map((row: any) => [row.room_id, row]));
+  const roomsWithoutReading = new Set<string>(
+    billingTenants
+      .filter((tenant: any) => {
+        const reading = readingMap.get(tenant.room_id) as any;
+        return !reading || toNumber(reading.current_electricity) <= 0 || toNumber(reading.current_water ?? reading.current_reading) <= 0;
+      })
+      .map((tenant: any) => String(tenant.room_id))
+  );
+  const billableTenants = billingTenants.filter((tenant: any) => !roomsWithoutReading.has(String(tenant.room_id)));
   const tenantsToGenerate = dryRunIncludeExisting
-    ? billingTenants
-    : billingTenants.filter((tenant: any) => !existingRoomIds.has(tenant.room_id));
+    ? billableTenants
+    : billableTenants.filter((tenant: any) => !existingRoomIds.has(tenant.room_id));
 
   if (!dryRun) {
     await syncInvoiceLedger(supabase, { beforeStartDate: toLocalDateString(startDate) });
@@ -296,13 +315,6 @@ export async function generateInvoicesForPeriod(
   // line and freezes nothing; fees wait on the late-fee page for an admin, or
   // are posted after insert by the automation where the policy has auto_post.
   const lateFeeFlow = await resolveLateFeeMode(supabase);
-
-  const { data: readings } = await supabase
-    .from("meter_readings")
-    .select("room_id,electricity_usage,water_usage,usage,current_electricity,current_water")
-    .eq("reading_month", monthKey)
-    .in("room_id", roomIds.length ? roomIds : ["00000000-0000-0000-0000-000000000000"]);
-  const readingMap = new Map((readings ?? []).map((row: any) => [row.room_id, row]));
 
   const additionalFees = Array.isArray((settings as any).additional_fees)
     ? ((settings as any).additional_fees as AdditionalFee[])
@@ -599,6 +611,14 @@ export async function generateInvoicesForPeriod(
   const alerts: string[] = [];
   if (existingRoomIds.size > 0 && insertPayload.length > 0) {
     alerts.push(`สร้างใบแจ้งหนี้ ${insertPayload.length} รายการแล้ว และข้าม ${existingRoomIds.size} ห้องที่มีใบแจ้งหนี้ในงวดนี้อยู่แล้ว`);
+  }
+  if (roomsWithoutReading.size > 0) {
+    const skipped = billingTenants
+      .filter((tenant: any) => roomsWithoutReading.has(String(tenant.room_id)) && !existingRoomIds.has(tenant.room_id))
+      .map((tenant: any) => tenant.rooms?.room_number ?? tenant.room_id);
+    if (skipped.length > 0) {
+      alerts.push(`ข้ามห้องที่ยังไม่มีเลขมิเตอร์ครบ (ไฟและน้ำ) ของเดือนนี้: ${skipped.join(", ")}`);
+    }
   }
   if (missingTenantRooms.length > 0) {
     const rooms = missingTenantRooms.map((room: any) => room.room_number).join(", ");
