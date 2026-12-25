@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeMissingPhotos, findMissingMeterPhotos, monthStart } from "./meter-photos";
+import { describeMissingPhotos, findMissingMeterPhotos, meterPhotosExpired, monthStart } from "./meter-photos";
 
 /** Minimal chainable stub: every filter returns the builder, awaiting yields the table's rows. */
 const stub = (tables: Record<string, any[]>) =>
@@ -48,5 +48,18 @@ describe("findMissingMeterPhotos", () => {
     expect(describeMissingPhotos([{ room_id: "r1", room_number: "101", utility: "water" }])).toBe(
       "ต้องถ่ายรูปมิเตอร์ก่อนบันทึก: 101 (น้ำ)"
     );
+  });
+});
+
+describe("meterPhotosExpired", () => {
+  const now = new Date("2027-02-15T00:00:00Z");
+  it("never claims expiry for bills from before photos were required", () => {
+    expect(meterPhotosExpired("2026-10-01", now)).toBe(false);
+  });
+  it("is quiet while the photo may still exist", () => {
+    expect(meterPhotosExpired("2026-12-01", new Date("2027-01-20T00:00:00Z"))).toBe(false);
+  });
+  it("says expired once the retention period has clearly passed", () => {
+    expect(meterPhotosExpired("2026-12-01", now)).toBe(true);
   });
 });

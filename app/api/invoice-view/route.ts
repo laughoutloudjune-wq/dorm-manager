@@ -4,6 +4,7 @@ import { verifyLineAccessToken } from "@/lib/line-admin-auth";
 import { isLateFeeBreakdownRow, overlayInvoiceOwnReadings } from "@/lib/invoice-utils";
 import { buildTenantStatement } from "@/lib/money/tenant-statement";
 import { getSettledCarriedInByInvoice } from "@/lib/invoice-ledger";
+import { loadTenantMeterPhotos } from "@/lib/meter-photos";
 import { loadPostedLateFeesBySource } from "@/lib/money/late-fee-posting";
 
 export async function POST(req: Request) {
@@ -105,6 +106,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: updateResult.error.message }, { status: 500 });
     }
 
+    // Photos of the meters behind this bill, as signed links. Safe to read here: the
+    // checks above proved this viewer owns this invoice, and the room and month come
+    // from the invoice row, never from the request.
+    const meterPhotos = await loadTenantMeterPhotos(supabase, String((invoice as any).room_id), readingMonth);
+
     // Additive tenant statement. Allocations are read-only; if the columns/table
     // are unavailable the builder falls back to the payment_history cache.
     let statement: ReturnType<typeof buildTenantStatement> | null = null;
@@ -154,6 +160,7 @@ export async function POST(req: Request) {
       defaultMethod: methodResult.data ?? null,
       settingsRow: settingsResult.data ?? null,
       arrearsRows: (arrearsResult as any)?.data ?? [],
+      meterPhotos,
       meterReading: overlayInvoiceOwnReadings(meterResult.data ?? null, invoice as any) ?? null,
     });
   } catch (error: any) {

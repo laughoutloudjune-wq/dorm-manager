@@ -145,3 +145,66 @@ export async function findMissingMoveOutPhotos(
   const have = new Set((data ?? []).map((p: any) => p.utility));
   return (["electricity", "water"] as MeterUtility[]).filter((u) => !have.has(u));
 }
+
+/** Photos were first required in December 2026; earlier bills never had one. */
+export const METER_PHOTO_LAUNCH_MONTH = "2026-12-01";
+
+export type TenantMeterPhoto = { url: string; expires_at: string };
+export type TenantMeterPhotos = {
+  electricity: TenantMeterPhoto | null;
+  water: TenantMeterPhoto | null;
+  /** True when no photo is left for a month that should have had one, because it was deleted after the retention period. */
+  expired: boolean;
+  retention_days: number;
+};
+
+/**
+ * A photo is gone (rather than not taken yet) once the reading month began more than
+ * retention + 30 days ago: the photo is taken near the end of the month and expires
+ * `retention` days later. Bills before photos were required never show the note.
+ */
+export function meterPhotosExpired(readingMonth: string, now: Date = new Date()): boolean {
+  if (readingMonth < METER_PHOTO_LAUNCH_MONTH) return false;
+  const start = new Date(`${readingMonth}T00:00:00Z`).getTime();
+  return now.getTime() - start > (METER_PHOTO_RETENTION_DAYS + 30) * 86_400_000;
+}
+
+/**
+ * The photos behind one room's reading month, as short-lived signed URLs. The caller
+ * has ALREADY proven the viewer owns the invoice for this room and month; this does
+ * no authorization of its own and must never take a room id from the client.
+ */
+export async function loadTenantMeterPhotos(
+  supabase: SupabaseClient,
+  roomId: string,
+  readingMonth: string,
+  now: Date = new Date()
+): Promise<TenantMeterPhotos> {
+  const empty: TenantMeterPhotos = {
+    electricity: null,
+    water: null,
+    expired: false,
+    retention_days: METER_PHOTO_RETENTION_DAYS,
+  };
+  const { data, error } = await supabase
+    .from("meter_photos")
+    .select("utility,storage_path,expires_at")
+    .eq("room_id", roomId)
+    .eq("reading_month", readingMonth)
+    .neq("source", "move_out")
+    .gt("expires_at", now.toISOString());
+  if (error) return empty;
+  const rows = (data ?? []) as Array<{ utility: MeterUtility; storage_path: string; expires_at: string }>;
+  if (rows.length === 0) return { ...empty, expired: meterPhotosExpired(readingMonth, now) };
+
+  const { data: signed } = await supabase.storage
+    .from(METER_PHOTO_BUCKET)
+    .createSignedUrls(rows.map((r) => r.storage_path), 3600);
+  const urlByPath = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]));
+  const result = { ...empty };
+  for (const row of rows) {
+    const url = urlByPath.get(row.storage_path);
+    if (url) result[row.utility] = { url, expires_at: row.expires_at };
+  }
+  return result;
+}

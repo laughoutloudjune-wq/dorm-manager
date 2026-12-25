@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { isLateFeeBreakdownRow, isCarryForwardBreakdownRow, toChargeFeeRows } from "@/lib/invoice-utils";
 import { CheckCircle2, Download, UploadCloud } from "lucide-react";
 import type { TenantStatement } from "@/lib/money/tenant-statement";
+import type { TenantMeterPhoto, TenantMeterPhotos } from "@/lib/meter-photos";
 import { balanceDiffersFromLegacy, displayBalance } from "@/lib/money/statement-display";
 
 const NGROK_SKIP_QUERY = "ngrok-skip-browser-warning=true";
@@ -134,6 +135,26 @@ const toNumber = (value: string | number | null | undefined) => {
   return Number.isNaN(parsed) ? 0 : parsed;
 };
 
+function MeterPhotoProof({ label, photo }: { label: string; photo: TenantMeterPhoto | null }) {
+  if (!photo) return null;
+  const until = new Date(photo.expires_at).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
+  return (
+    <a
+      href={photo.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-1.5 flex items-center justify-end gap-2 text-xs font-normal text-primary-600"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={photo.url} alt={`รูปมิเตอร์${label}`} className="h-12 w-12 rounded-lg border border-slate-200 object-cover" />
+      <span className="text-right">
+        ดูรูปมิเตอร์{label}
+        <span className="block text-slate-400">เก็บไว้ถึง {until}</span>
+      </span>
+    </a>
+  );
+}
+
 const resolveElectricityUsage = (reading: MeterReadingRow | null | undefined) => {
   if (!reading) return null;
   if (reading.electricity_usage != null) return toNumber(reading.electricity_usage);
@@ -231,6 +252,7 @@ export default function PaymentTokenPage() {
   const [waterUnits, setWaterUnits] = useState<number | null>(null);
   const [electricityUnits, setElectricityUnits] = useState<number | null>(null);
   const [meterReading, setMeterReading] = useState<MeterReadingRow | null>(null);
+  const [meterPhotos, setMeterPhotos] = useState<TenantMeterPhotos | null>(null);
   const [accessToken, setAccessToken] = useState("");
   const [liffReady, setLiffReady] = useState(false);
   const hasAuthorizedInvoiceRef = useRef(false);
@@ -374,6 +396,7 @@ export default function PaymentTokenPage() {
 
       const reading = (authData.meterReading as MeterReadingRow | null) ?? null;
       setMeterReading(reading);
+      setMeterPhotos((authData.meterPhotos as TenantMeterPhotos | null) ?? null);
       let nextWaterUnits = resolveWaterUsage(reading);
       let nextElectricityUnits = resolveElectricityUsage(reading);
 
@@ -702,6 +725,7 @@ export default function PaymentTokenPage() {
                   {formatUnitInteger(waterUnits)} หน่วย) x ฿
                   {formatUnitNumber(waterRate)}
                 </span>
+                <MeterPhotoProof label="น้ำ" photo={meterPhotos?.water ?? null} />
               </span>
             </div>
             <div className="flex items-center justify-between">
@@ -713,8 +737,14 @@ export default function PaymentTokenPage() {
                   {formatUnitInteger(electricityUnits)} หน่วย) x ฿
                   {formatUnitNumber(electricityRate)}
                 </span>
+                <MeterPhotoProof label="ไฟ" photo={meterPhotos?.electricity ?? null} />
               </span>
             </div>
+            {meterPhotos?.expired && (
+              <p className="text-xs text-slate-400">
+                รูปมิเตอร์ของเดือนนี้ถูกลบแล้วหลังครบ {meterPhotos.retention_days} วัน ตัวเลขด้านบนยังเป็นค่าที่บันทึกไว้
+              </p>
+            )}
             <div className="flex items-center justify-between">
               <span>ค่าส่วนกลาง</span>
               <span className="font-semibold text-slate-900">฿{formatBaht(invoice.common_fee)}</span>
