@@ -2,7 +2,7 @@
 -- and every move-out meter reading must be backed by a photo of the meter.
 --
 -- Photos live in the private `meter_photos` storage bucket and are deleted
--- 30 days after upload by /api/cron/purge-meter-photos. The table is kept apart
+-- 60 days after upload by /api/cron/purge-meter-photos. The table is kept apart
 -- from `meter_readings` on purpose: that table has exactly two writers (see
 -- CLAUDE.md), and a photo is evidence about a reading, not part of it.
 --

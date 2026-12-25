@@ -52,12 +52,12 @@ describe("findMissingMeterPhotos", () => {
 });
 
 describe("meterPhotosExpired", () => {
-  const now = new Date("2027-02-15T00:00:00Z");
+  const now = new Date("2027-03-15T00:00:00Z");
   it("never claims expiry for bills from before photos were required", () => {
     expect(meterPhotosExpired("2026-10-01", now)).toBe(false);
   });
   it("is quiet while the photo may still exist", () => {
-    expect(meterPhotosExpired("2026-12-01", new Date("2027-01-20T00:00:00Z"))).toBe(false);
+    expect(meterPhotosExpired("2026-12-01", new Date("2027-02-20T00:00:00Z"))).toBe(false);
   });
   it("says expired once the retention period has clearly passed", () => {
     expect(meterPhotosExpired("2026-12-01", now)).toBe(true);

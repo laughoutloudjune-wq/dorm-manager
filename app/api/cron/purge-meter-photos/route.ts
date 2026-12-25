@@ -12,7 +12,7 @@ const isAuthorized = (req: Request) => {
 const BATCH = 500;
 
 /**
- * Deletes meter photos past their 30-day expiry (storage object first, then the
+ * Deletes meter photos past their expiry (60 days) (storage object first, then the
  * row, so a failed storage delete is retried on the next run instead of leaving
  * an orphaned file). Scheduled daily from vercel.json.
  */

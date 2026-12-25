@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase-admin";
 import type { PermissionKey } from "@/lib/permissions";
 
 export const METER_PHOTO_BUCKET = "meter_photos";
-export const METER_PHOTO_RETENTION_DAYS = 30;
+export const METER_PHOTO_RETENTION_DAYS = 60;
 /** Vercel caps a request body at ~4.5 MB; the client compresses to ~150 KB, this is the ceiling. */
 export const METER_PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 
