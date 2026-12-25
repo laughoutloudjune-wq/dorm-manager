@@ -67,7 +67,7 @@ export async function POST(req: Request) {
     // What is stored now decides what a blank or untouched box may write (see lib/meter-save.ts).
     const { data: storedRows, error: storedError } = await supabase
       .from("meter_readings")
-      .select("room_id,reading_month,previous_electricity,current_electricity,electricity_usage,previous_water,current_water,water_usage,previous_source,rollover")
+      .select("room_id,reading_month,previous_electricity,current_electricity,electricity_usage,previous_water,current_water,water_usage,previous_source,rollover_electricity,rollover_water")
       .in("reading_month", [...new Set(payload.map((r) => r.reading_month))])
       .in("room_id", [...new Set(payload.map((r) => r.room_id))]);
     if (storedError) return NextResponse.json({ error: storedError.message }, { status: 500 });

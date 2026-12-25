@@ -16,7 +16,8 @@ export type StoredReading = {
   current_water: number;
   water_usage: number;
   previous_source?: string | null;
-  rollover?: boolean | null;
+  rollover_electricity?: boolean | null;
+  rollover_water?: boolean | null;
 };
 
 export type IncomingReading = StoredReading & {
@@ -76,10 +77,15 @@ export function mergeMeterRows(
       continue;
     }
 
-    // Ticked by a person only. A page that did not touch the row keeps what is stored.
-    const touched = row.electricity_changed !== false || row.water_changed !== false;
-    const rollover =
-      touched && typeof row.rollover === "boolean" ? row.rollover : Boolean(existing?.rollover);
+    // Ticked by a person only, one flag per meter. A page that did not touch that meter keeps what is stored.
+    const rolloverElectricity =
+      row.electricity_changed !== false && typeof row.rollover_electricity === "boolean"
+        ? row.rollover_electricity
+        : Boolean(existing?.rollover_electricity);
+    const rolloverWater =
+      row.water_changed !== false && typeof row.rollover_water === "boolean"
+        ? row.rollover_water
+        : Boolean(existing?.rollover_water);
 
     payload.push({
       room_id: row.room_id,
@@ -91,7 +97,8 @@ export function mergeMeterRows(
       current_water: water.current,
       water_usage: water.usage,
       previous_source: row.previous_source ?? existing?.previous_source ?? null,
-      rollover,
+      rollover_electricity: rolloverElectricity,
+      rollover_water: rolloverWater,
     });
   }
   return { payload, skipped };

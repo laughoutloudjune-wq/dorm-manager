@@ -69,7 +69,8 @@ export async function POST(req: Request) {
           current_water: toNonNegativeNumber(row?.current_water),
           water_usage: toNonNegativeNumber(row?.water_usage),
           previous_source: normalizePreviousSource(row?.previous_source),
-          rollover: typeof row?.rollover === "boolean" ? row.rollover : undefined,
+          rollover_electricity: typeof row?.rollover_electricity === "boolean" ? row.rollover_electricity : undefined,
+          rollover_water: typeof row?.rollover_water === "boolean" ? row.rollover_water : undefined,
           electricity_changed: typeof row?.electricity_changed === "boolean" ? row.electricity_changed : undefined,
           water_changed: typeof row?.water_changed === "boolean" ? row.water_changed : undefined,
         } as IncomingReading;
@@ -83,7 +84,7 @@ export async function POST(req: Request) {
     // What is stored now decides what a blank or untouched box may write (see lib/meter-save.ts).
     const { data: storedRows, error: storedError } = await auth.supabase
       .from("meter_readings")
-      .select("room_id,reading_month,previous_electricity,current_electricity,electricity_usage,previous_water,current_water,water_usage,previous_source,rollover")
+      .select("room_id,reading_month,previous_electricity,current_electricity,electricity_usage,previous_water,current_water,water_usage,previous_source,rollover_electricity,rollover_water")
       .in("reading_month", [...new Set(payload.map((r) => r.reading_month))])
       .in("room_id", [...new Set(payload.map((r) => r.room_id))]);
     if (storedError) return NextResponse.json({ error: storedError.message }, { status: 500 });

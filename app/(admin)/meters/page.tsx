@@ -26,7 +26,8 @@ type MeterRow = {
   room_id: string;
   room_number: string;
   reading_month: string;
-  rollover: boolean;
+  rollover_electricity: boolean;
+  rollover_water: boolean;
   previous_source: "prev_month" | "move_in";
   previous_month_electricity: number;
   previous_month_water: number;
@@ -72,7 +73,8 @@ type MeterReadingDb = {
   current_reading: number | null;
   usage: number | null;
   previous_source: "move_in" | "prev_month" | null;
-  rollover?: boolean | null;
+  rollover_electricity?: boolean | null;
+  rollover_water?: boolean | null;
 };
 
 
@@ -126,7 +128,7 @@ export default function MetersPage() {
       previous: electric ? row.previous_electricity : row.previous_water,
       current: electric ? row.current_electricity : row.current_water,
       usage: electric ? row.electricity_usage : row.water_usage,
-      rollover: row.rollover,
+      rollover: electric ? row.rollover_electricity : row.rollover_water,
     });
     if (!warning) return null;
     return (
@@ -145,7 +147,7 @@ export default function MetersPage() {
       previous: electric ? row.previous_electricity : row.previous_water,
       current: electric ? row.current_electricity : row.current_water,
       usage: electric ? row.electricity_usage : row.water_usage,
-      rollover: row.rollover,
+      rollover: electric ? row.rollover_electricity : row.rollover_water,
     });
     return (
       <MeterPhotoButton
@@ -210,13 +212,13 @@ export default function MetersPage() {
       next.previous_electricity,
       next.current_electricity,
       Math.max(0, toNumber(electricityMax)),
-      next.rollover
+      next.rollover_electricity
     );
     next.water_usage = calcUsage(
       next.previous_water,
       next.current_water,
       Math.max(0, toNumber(waterMax)),
-      next.rollover
+      next.rollover_water
     );
     return next;
   };
@@ -336,26 +338,28 @@ export default function MetersPage() {
 
       // Ticked by a person and stored; never guessed from the numbers. A blank saved as 0
       // is lower than last month, and guessing used to tick this box by itself.
-      const inferredRollover = current?.rollover === true;
+      const rolloverElectricity = current?.rollover_electricity === true;
+      const rolloverWater = current?.rollover_water === true;
 
       const electricityUsage = calcUsage(
         toNumber(previousElec),
         toNumber(currentElec),
         Math.max(0, toNumber(electricityMax)),
-        inferredRollover
+        rolloverElectricity
       );
       const waterUsage = calcUsage(
         toNumber(previousWater),
         toNumber(currentWater),
         Math.max(0, toNumber(waterMax)),
-        inferredRollover
+        rolloverWater
       );
 
       const row: MeterRow = {
         room_id: room.id,
         room_number: room.room_number,
         reading_month: currentMonthKey,
-        rollover: inferredRollover,
+        rollover_electricity: rolloverElectricity,
+        rollover_water: rolloverWater,
         previous_source: isFirstBillingCycle ? previousSource : "prev_month",
         previous_month_electricity: toNumber(previousMonthElec),
         previous_month_water: toNumber(previousMonthWater),
@@ -389,7 +393,8 @@ export default function MetersPage() {
       for (const r of list) {
         stored[`${r.room_id}:electricity`] = r.current_electricity;
         stored[`${r.room_id}:water`] = r.current_water;
-        stored[`${r.room_id}:rollover`] = r.rollover ? 1 : 0;
+        stored[`${r.room_id}:rollover_electricity`] = r.rollover_electricity ? 1 : 0;
+        stored[`${r.room_id}:rollover_water`] = r.rollover_water ? 1 : 0;
         stored[`${r.room_id}:source`] = r.previous_source === "move_in" ? 1 : 0;
       }
     }
@@ -414,25 +419,27 @@ export default function MetersPage() {
           next.previous_electricity,
           next.current_electricity,
           Math.max(0, toNumber(electricityMax)),
-          next.rollover
+          next.rollover_electricity
         );
         next.water_usage = calcUsage(
           next.previous_water,
           next.current_water,
           Math.max(0, toNumber(waterMax)),
-          next.rollover
+          next.rollover_water
         );
         return next;
       }),
     }));
   };
 
-  const updateRollover = (building: string, roomId: string, enabled: boolean) => {
+  const updateRollover = (building: string, roomId: string, meter: "electricity" | "water", enabled: boolean) => {
     setRows((prev) => ({
       ...prev,
       [building]: prev[building].map((row) => {
         if (row.room_id !== roomId) return row;
-        return recalcRowUsage({ ...row, rollover: enabled });
+        return recalcRowUsage(
+          meter === "electricity" ? { ...row, rollover_electricity: enabled } : { ...row, rollover_water: enabled }
+        );
       }),
     }));
   };
@@ -480,21 +487,25 @@ export default function MetersPage() {
     const payload = Object.values(rows)
       .flat()
       .map((row) => {
-        const rolloverChanged =
-          (savedValues[`${row.room_id}:rollover`] ?? 0) !== (row.rollover ? 1 : 0) ||
-          (savedValues[`${row.room_id}:source`] ?? 0) !== (row.previous_source === "move_in" ? 1 : 0);
+        const sourceChanged = (savedValues[`${row.room_id}:source`] ?? 0) !== (row.previous_source === "move_in" ? 1 : 0);
         return {
           row,
           electricity_changed:
-            rolloverChanged || (savedValues[`${row.room_id}:electricity`] ?? 0) !== row.current_electricity,
-          water_changed: rolloverChanged || (savedValues[`${row.room_id}:water`] ?? 0) !== row.current_water,
+            sourceChanged ||
+            (savedValues[`${row.room_id}:rollover_electricity`] ?? 0) !== (row.rollover_electricity ? 1 : 0) ||
+            (savedValues[`${row.room_id}:electricity`] ?? 0) !== row.current_electricity,
+          water_changed:
+            sourceChanged ||
+            (savedValues[`${row.room_id}:rollover_water`] ?? 0) !== (row.rollover_water ? 1 : 0) ||
+            (savedValues[`${row.room_id}:water`] ?? 0) !== row.current_water,
         };
       })
       .filter((x) => x.electricity_changed || x.water_changed)
       .map(({ row, electricity_changed, water_changed }) => ({
         electricity_changed,
         water_changed,
-        rollover: row.rollover,
+        rollover_electricity: row.rollover_electricity,
+        rollover_water: row.rollover_water,
         room_id: row.room_id,
         reading_month: row.reading_month,
         previous_electricity: row.previous_electricity,
@@ -698,17 +709,22 @@ export default function MetersPage() {
                             <tr className="border-b border-slate-100/90 transition-colors hover:bg-slate-50/50">
                               <td className="align-top border-r border-slate-100/80 px-2 py-2.5 sm:px-3">
                                 <div className="font-semibold tabular-nums text-slate-900">{row.room_number}</div>
-                                <label className="mt-2 flex cursor-pointer select-none items-center gap-2 text-2xs text-slate-500">
-                                  <input
-                                    type="checkbox"
-                                    className="h-3.5 w-3.5 rounded border-slate-300 text-primary-600 focus:ring-primary-500/30"
-                                    checked={row.rollover}
-                                    onChange={(event) =>
-                                      updateRollover(building, row.room_id, event.target.checked)
-                                    }
-                                  />
-                                  มิเตอร์หมุน
-                                </label>
+                                {(["electricity", "water"] as const).map((meter) => (
+                                  <label
+                                    key={meter}
+                                    className="mt-1.5 flex cursor-pointer select-none items-center gap-2 text-2xs text-slate-500"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      className="h-3.5 w-3.5 rounded border-slate-300 text-primary-600 focus:ring-primary-500/30"
+                                      checked={meter === "electricity" ? row.rollover_electricity : row.rollover_water}
+                                      onChange={(event) =>
+                                        updateRollover(building, row.room_id, meter, event.target.checked)
+                                      }
+                                    />
+                                    {meter === "electricity" ? "ไฟหมุน" : "น้ำหมุน"}
+                                  </label>
+                                ))}
                               </td>
                               <td className={`${numberCellClass} border-l-2 border-warning-200/60 bg-warning-50/25`}>
                                 {row.previous_electricity}

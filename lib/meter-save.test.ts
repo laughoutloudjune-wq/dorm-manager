@@ -43,13 +43,25 @@ describe("mergeMeterRows", () => {
     expect(payload[0].current_electricity).toBe(1080);
   });
   it("only a person's tick sets rollover; a blank page never does", () => {
-    expect(mergeMeterRows([incoming({})], stored()).payload[0].rollover).toBe(false);
-    expect(mergeMeterRows([incoming({ rollover: true, electricity_changed: true })], stored()).payload[0].rollover).toBe(true);
+    expect(mergeMeterRows([incoming({})], stored()).payload[0].rollover_electricity).toBe(false);
+    expect(
+      mergeMeterRows([incoming({ rollover_electricity: true, electricity_changed: true })], stored()).payload[0].rollover_electricity
+    ).toBe(true);
   });
-  it("a page that did not touch the row leaves a stored rollover alone", () => {
-    const withRoll = stored({ rollover: true });
-    const merged = mergeMeterRows([incoming({ rollover: false, electricity_changed: false, water_changed: false })], withRoll);
-    expect(merged.payload[0].rollover).toBe(true);
+  it("electricity and water roll over separately", () => {
+    const m = mergeMeterRows(
+      [incoming({ rollover_electricity: true, rollover_water: false, electricity_changed: true, water_changed: true, current_electricity: 30, electricity_usage: 80, current_water: 56, water_usage: 6 })],
+      stored()
+    ).payload[0];
+    expect([m.rollover_electricity, m.rollover_water]).toEqual([true, false]);
+  });
+  it("a page that did not touch a meter leaves its stored rollover alone", () => {
+    const withRoll = stored({ rollover_electricity: true, rollover_water: true });
+    const m = mergeMeterRows(
+      [incoming({ rollover_electricity: false, rollover_water: false, electricity_changed: false, water_changed: true, current_water: 60, water_usage: 10 })],
+      withRoll
+    ).payload[0];
+    expect([m.rollover_electricity, m.rollover_water]).toEqual([true, false]);
   });
   it("keeps a rollover usage that was ticked by a person", () => {
     const { payload } = mergeMeterRows(
