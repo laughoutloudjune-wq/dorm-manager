@@ -94,6 +94,8 @@ import { SplitPaymentModal } from "./invoices/SplitPaymentModal";
 import { InvoicePreviewModal } from "./invoices/InvoicePreviewModal";
 import { InvoiceDetailModal } from "./invoices/InvoiceDetailModal";
 import { OverdueRoomsTab } from "./invoices/OverdueRoomsTab";
+import { usePriorDebts } from "@/lib/hooks/use-prior-debts";
+import { PriorDebtsPanel } from "./invoices/PriorDebtsPanel";
 
 export default function InvoicesPage() {
   const searchParams = useSearchParams();
@@ -299,6 +301,8 @@ export default function InvoicesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkInvoiceId, invoices, loading]);
 
+  const priorDebts = usePriorDebts(selectedMonth, invoices);
+
   return (
     <InvoiceProvider state={state}>
     <div className="space-y-6">
@@ -358,6 +362,8 @@ export default function InvoicesPage() {
           </button>
         </div>
       </div>
+
+      <PriorDebtsPanel selectedMonth={selectedMonth} tenants={priorDebts.tenants} />
 
       {moveOutWarnings.length > 0 && (
         <div className="rounded-card border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-900">
@@ -491,6 +497,24 @@ export default function InvoicesPage() {
                               <UserPlus size={12} />
                             </span>
                           )}
+                          {(() => {
+                            const debt = priorDebts.byTenantId.get(String((invoice as any).tenant_id));
+                            if (!debt) return null;
+                            return (
+                              <span
+                                title={`ค้างชำระเดือนก่อน ฿${formatMoney(debt.total)} (${debt.invoices
+                                  .map((i) => formatPeriodLabel(i.start_date))
+                                  .join(", ")})${debt.verifyingTotal > 0 ? " | มีสลิปรอตรวจ" : ""}`}
+                                className={`inline-flex h-5 w-5 items-center justify-center rounded-full border ${
+                                  debt.verifyingTotal >= debt.total
+                                    ? "border-warning-200 bg-warning-50 text-warning-700"
+                                    : "border-danger-200 bg-danger-50 text-danger-700"
+                                }`}
+                              >
+                                <AlertCircle size={12} />
+                              </span>
+                            );
+                          })()}
                           {(invoice as any)._is_waiting_for_move_out && (
                             <span
                               title={`เตรียมย้ายออก (${invoice.tenant_move_out_date})`}
