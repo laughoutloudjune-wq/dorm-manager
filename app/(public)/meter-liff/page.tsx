@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { meterWarning } from "@/lib/meter-anomaly";
+import { photoRequiredForMonth } from "@/lib/meter-photo-rules";
 import { MeterPhotoButton } from "@/components/admin/MeterPhotoButton";
 import { fetchMeterPhotoStatus } from "@/lib/meter-photo-client";
 
@@ -290,6 +291,7 @@ export default function MeterLiffPage() {
     const key = `${row.room_id}:${u}`;
     const current = valueOf(row, u);
     if (current === 0) return "empty";
+    if (!photoRequiredForMonth(row.reading_month)) return "ok";
     const changed = current !== (originals[key] ?? 0);
     const hasPhoto = key in photos;
     if (photoMissing.has(key) && !hasPhoto) return "needs_photo";

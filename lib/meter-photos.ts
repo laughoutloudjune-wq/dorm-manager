@@ -4,6 +4,9 @@ import { requireAdminPermission } from "@/lib/admin-api-auth";
 import { requireLineMeterAccess } from "@/lib/line-admin-auth";
 import { createAdminClient } from "@/lib/supabase-admin";
 import type { PermissionKey } from "@/lib/permissions";
+import { METER_PHOTO_LAUNCH_MONTH, photoRequiredForMonth } from "@/lib/meter-photo-rules";
+
+export { METER_PHOTO_LAUNCH_MONTH };
 
 export const METER_PHOTO_BUCKET = "meter_photos";
 export const METER_PHOTO_RETENTION_DAYS = 60;
@@ -96,6 +99,8 @@ export async function findMissingMeterPhotos(
 
   const missingByRoom: Array<{ room_id: string; utility: MeterUtility }> = [];
   for (const row of rows) {
+    // Months before photos were required (November 2026 and earlier) save without one.
+    if (!photoRequiredForMonth(row.reading_month)) continue;
     const k = key(row.room_id, row.reading_month);
     const before = existing.get(k);
     const checks: Array<[MeterUtility, number, number]> = [
@@ -146,8 +151,6 @@ export async function findMissingMoveOutPhotos(
   return (["electricity", "water"] as MeterUtility[]).filter((u) => !have.has(u));
 }
 
-/** Photos were first required in December 2026; earlier bills never had one. */
-export const METER_PHOTO_LAUNCH_MONTH = "2026-12-01";
 
 export type TenantMeterPhoto = { url: string; expires_at: string };
 export type TenantMeterPhotos = {

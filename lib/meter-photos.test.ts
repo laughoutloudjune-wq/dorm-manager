@@ -11,7 +11,7 @@ const stub = (tables: Record<string, any[]>) =>
     },
   }) as any;
 
-const row = (e: number, w: number) => ({ room_id: "r1", reading_month: "2026-10-01", current_electricity: e, current_water: w });
+const row = (e: number, w: number) => ({ room_id: "r1", reading_month: "2026-12-01", current_electricity: e, current_water: w });
 
 describe("monthStart", () => {
   it("normalizes months and dates, rejects junk", () => {
@@ -30,16 +30,16 @@ describe("findMissingMeterPhotos", () => {
   });
 
   it("does not require one for unchanged or blank (zero) readings", async () => {
-    const existing = [{ room_id: "r1", reading_month: "2026-10-01", current_electricity: 120, current_water: 0 }];
+    const existing = [{ room_id: "r1", reading_month: "2026-12-01", current_electricity: 120, current_water: 0 }];
     const res: any = await findMissingMeterPhotos(stub({ meter_readings: existing, meter_photos: [], rooms }), [row(120, 0)]);
     expect(res.missing).toEqual([]);
   });
 
   it("requires one when an existing reading changes, and accepts it once uploaded", async () => {
-    const existing = [{ room_id: "r1", reading_month: "2026-10-01", current_electricity: 120, current_water: 0 }];
+    const existing = [{ room_id: "r1", reading_month: "2026-12-01", current_electricity: 120, current_water: 0 }];
     const without: any = await findMissingMeterPhotos(stub({ meter_readings: existing, meter_photos: [], rooms }), [row(130, 0)]);
     expect(without.missing).toHaveLength(1);
-    const photos = [{ room_id: "r1", reading_month: "2026-10-01", utility: "electricity" }];
+    const photos = [{ room_id: "r1", reading_month: "2026-12-01", utility: "electricity" }];
     const withPhoto: any = await findMissingMeterPhotos(stub({ meter_readings: existing, meter_photos: photos, rooms }), [row(130, 0)]);
     expect(withPhoto.missing).toEqual([]);
   });
@@ -61,5 +61,17 @@ describe("meterPhotosExpired", () => {
   });
   it("says expired once the retention period has clearly passed", () => {
     expect(meterPhotosExpired("2026-12-01", now)).toBe(true);
+  });
+});
+
+describe("photos are not required for months before December 2026", () => {
+  const row = (month: string) => ({ room_id: "r1", reading_month: month, current_electricity: 100, current_water: 10 });
+  it("lets November 2026 save without a photo", async () => {
+    const res = await findMissingMeterPhotos(stub({ meter_readings: [], meter_photos: [], rooms: [{ id: "r1", room_number: "101/1" }] }), [row("2026-11-01")]);
+    expect(res).toEqual({ missing: [] });
+  });
+  it("still asks for photos from December 2026", async () => {
+    const res = await findMissingMeterPhotos(stub({ meter_readings: [], meter_photos: [], rooms: [{ id: "r1", room_number: "101/1" }] }), [row("2026-12-01")]);
+    expect("missing" in res && res.missing.length).toBe(2);
   });
 });
