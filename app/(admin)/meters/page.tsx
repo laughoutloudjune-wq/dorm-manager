@@ -156,6 +156,7 @@ export default function MetersPage() {
           usage: electric ? row.electricity_usage : row.water_usage,
           unit: electric ? "หน่วยไฟ" : "หน่วยน้ำ",
           warning: warning?.message ?? null,
+          saved: (savedValues[key] ?? 0) === (electric ? row.current_electricity : row.current_water),
         }}
         auth={photoAuth}
         roomId={row.room_id}
@@ -382,8 +383,19 @@ export default function MetersPage() {
       );
     }
 
+    // What is stored right now, so the photo popup can say whether a number is saved.
+    const stored: Record<string, number> = {};
+    for (const list of Object.values(grouped)) {
+      for (const r of list) {
+        stored[`${r.room_id}:electricity`] = r.current_electricity;
+        stored[`${r.room_id}:water`] = r.current_water;
+      }
+    }
+    setSavedValues(stored);
     setRows(grouped);
   }, [rawData, rawError, electricityMax, waterMax]);
+
+  const [savedValues, setSavedValues] = useState<Record<string, number>>({});
 
   const updateMeter = (
     building: string,
