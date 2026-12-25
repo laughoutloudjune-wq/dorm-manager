@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Camera, Check, Image as ImageIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { Modal } from "@/components/ui/Modal";
 import {
   uploadMeterPhoto,
   type MeterPhotoAuth,
@@ -46,6 +47,7 @@ export function MeterPhotoButton({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [viewing, setViewing] = useState(false);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -94,21 +96,30 @@ export function MeterPhotoButton({
         {compact ? null : large ? (busy ? "กำลังอัปโหลด..." : hasPhoto ? "มีรูปแล้ว · ถ่ายใหม่" : "ถ่ายรูปมิเตอร์") : label}
       </button>
       {hasPhoto && url && compact && (
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
+        <button
+          type="button"
+          onClick={() => setViewing(true)}
           aria-label="ดูรูปมิเตอร์"
           title="ดูรูป"
           className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-control border border-slate-200 text-primary-600 hover:bg-slate-50"
         >
           <ImageIcon className="h-3.5 w-3.5" />
-        </a>
+        </button>
       )}
       {hasPhoto && url && !compact && (
-        <a href={url} target="_blank" rel="noreferrer" className={large ? "shrink-0 px-2 text-sm text-primary-600 underline" : "text-2xs text-primary-600 underline"}>
+        <button
+          type="button"
+          onClick={() => setViewing(true)}
+          className={large ? "shrink-0 px-2 text-sm text-primary-600 underline" : "text-2xs text-primary-600 underline"}
+        >
           ดูรูป
-        </a>
+        </button>
+      )}
+      {url && (
+        <Modal isOpen={viewing} onClose={() => setViewing(false)} title="รูปมิเตอร์" size="lg">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={url} alt="รูปมิเตอร์" className="mx-auto max-h-[75vh] w-auto max-w-full rounded-control object-contain" />
+        </Modal>
       )}
     </span>
   );
