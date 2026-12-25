@@ -135,11 +135,28 @@ export default function MetersPage() {
     );
   };
 
-  const renderPhotoButton = (row: MeterRow, utility: "electricity" | "water") => {
+  const renderPhotoButton = (building: string, row: MeterRow, utility: "electricity" | "water") => {
     const key = `${row.room_id}:${utility}`;
+    const electric = utility === "electricity";
+    const field = electric ? "current_electricity" : "current_water";
+    const warning = meterWarning({
+      kind: utility,
+      previous: electric ? row.previous_electricity : row.previous_water,
+      current: electric ? row.current_electricity : row.current_water,
+      usage: electric ? row.electricity_usage : row.water_usage,
+      rollover: row.rollover,
+    });
     return (
       <MeterPhotoButton
         compact
+        reading={{
+          value: electric ? row.current_electricity : row.current_water,
+          onChange: (raw) => updateMeter(building, row.room_id, field, toNumber(raw)),
+          previous: electric ? row.previous_electricity : row.previous_water,
+          usage: electric ? row.electricity_usage : row.water_usage,
+          unit: electric ? "หน่วยไฟ" : "หน่วยน้ำ",
+          warning: warning?.message ?? null,
+        }}
         auth={photoAuth}
         roomId={row.room_id}
         utility={utility}
@@ -692,7 +709,7 @@ export default function MetersPage() {
                                   }
                                   className={numberInputClass}
                                 />
-                                {renderPhotoButton(row, "electricity")}
+                                {renderPhotoButton(building, row, "electricity")}
                                 </div>
                               </td>
                               <td
@@ -733,7 +750,7 @@ export default function MetersPage() {
                                   }
                                   className={numberInputClass}
                                 />
-                                {renderPhotoButton(row, "water")}
+                                {renderPhotoButton(building, row, "water")}
                                 </div>
                               </td>
                               <td

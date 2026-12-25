@@ -10,6 +10,19 @@ import {
   type MeterPhotoUtility,
 } from "@/lib/meter-photo-client";
 
+/** The reading box shown beside the photo in the popup. It edits the same value as the page's own box. */
+export type MeterPhotoReading = {
+  value: string | number;
+  onChange: (raw: string) => void;
+  onBlur?: () => void;
+  previous: number;
+  usage: number;
+  unit: string;
+  warning?: string | null;
+  /** True when the value equals what is stored. Leave undefined when the page cannot tell. */
+  saved?: boolean;
+};
+
 /**
  * Camera button for one meter. Opens the phone camera (or a file picker on
  * desktop), shrinks the picture, uploads it, and turns into a green tick that
@@ -29,6 +42,7 @@ export function MeterPhotoButton({
   label,
   large,
   compact,
+  reading,
 }: {
   auth: MeterPhotoAuth;
   roomId: string;
@@ -44,6 +58,8 @@ export function MeterPhotoButton({
   large?: boolean;
   /** Icon-only, same height as a table input, so it can sit beside the reading box. */
   compact?: boolean;
+  /** When given, the photo popup also has a box to type this meter's reading. */
+  reading?: MeterPhotoReading;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -118,7 +134,48 @@ export function MeterPhotoButton({
       {url && (
         <Modal isOpen={viewing} onClose={() => setViewing(false)} title="รูปมิเตอร์" size="lg">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={url} alt="รูปมิเตอร์" className="mx-auto max-h-[75vh] w-auto max-w-full rounded-control object-contain" />
+          <img
+            src={url}
+            alt="รูปมิเตอร์"
+            className={`mx-auto w-auto max-w-full rounded-control object-contain ${reading ? "max-h-[55vh]" : "max-h-[75vh]"}`}
+          />
+          {reading && (
+            <div className="mt-3 space-y-1.5 rounded-control bg-slate-50 p-3">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>ครั้งก่อน {reading.previous}</span>
+                <span className={reading.usage < 0 ? "font-semibold text-danger-600" : ""}>
+                  ใช้ไป {reading.usage} {reading.unit}
+                </span>
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoFocus={!large}
+                placeholder="เลขมิเตอร์ปัจจุบัน"
+                value={reading.value === 0 ? "" : String(reading.value)}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => reading.onChange(event.target.value)}
+                onBlur={() => reading.onBlur?.()}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  reading.onBlur?.();
+                  setViewing(false);
+                }}
+                className="h-12 w-full rounded-control border border-slate-300 bg-white px-3 text-right text-xl font-semibold tabular-nums outline-none focus:ring-2 focus:ring-primary-500/30"
+              />
+              {reading.warning && (
+                <p className="text-xs font-medium text-warning-700" role="status">
+                  ⚠ {reading.warning}
+                </p>
+              )}
+              <p className={`text-xs ${reading.saved ? "text-success-700" : "text-slate-500"}`}>
+                {reading.saved
+                  ? "✓ บันทึกแล้ว"
+                  : "ยังไม่ได้บันทึก — เลขนี้เปลี่ยนในตารางแล้ว แต่ต้องกดปุ่มบันทึกของหน้าก่อน"}
+              </p>
+            </div>
+          )}
         </Modal>
       )}
     </span>

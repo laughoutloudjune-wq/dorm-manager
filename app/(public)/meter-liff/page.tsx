@@ -450,6 +450,23 @@ export default function MeterLiffPage() {
                             <div className="mt-2 flex items-center gap-2">
                               <MeterPhotoButton
                                 large
+                                reading={{
+                                  value: draft,
+                                  onChange: (raw) => setCurrentValue(row.room_id, u, raw),
+                                  onBlur: () => commitIfEmpty(row.room_id, u),
+                                  previous: prevOf(row, u),
+                                  usage,
+                                  unit: theme[u].unit,
+                                  warning: meterWarning({
+                                    kind: u,
+                                    previous: prevOf(row, u),
+                                    current: valueOf(row, u),
+                                    usage,
+                                    rollover: false,
+                                    canRollover: false,
+                                  })?.message ?? null,
+                                  saved: valueOf(row, u) === (originals[key] ?? 0),
+                                }}
                                 auth={{ accessToken }}
                                 roomId={row.room_id}
                                 utility={u}
